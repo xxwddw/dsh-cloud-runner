@@ -16,7 +16,13 @@
  *   GH_FILE            仓库内文件路径，如 hub/messages.json
  */
 import https from 'node:https';
+import { readFileSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+
+// CA 适配：本沙箱有 zeroproxy TLS 拦截，Node 必须显式加载系统 CA bundle 才能连 GitHub。
+// 正常环境（GitHub Actions / 普通机器）没有这个文件，自动跳过，不影响直连。
+const CA_PATH = process.env.GH_CA_BUNDLE || '/etc/zeroproxy-tls/ca-bundle.pem';
+const CA_PEM = existsSync(CA_PATH) ? readFileSync(CA_PATH, 'utf8') : undefined;
 
 const TOKEN = process.env.GITHUB_TOKEN || '';
 const REPO = process.env.GH_REPO || 'xxwddw/ttt';
@@ -46,6 +52,7 @@ function api(method, path, body) {
       path,
       method,
       servername: API_HOST,          // SNI 用真域名
+      ...(CA_PEM ? { ca: CA_PEM } : {}),   // 沙箱 TLS 拦截需显式 CA；正常环境为 undefined
       headers: {
         'Host': API_HOST,
         'Authorization': `Bearer ${TOKEN}`,
@@ -86,12 +93,17 @@ function parse(r) {
   try { return JSON.parse(r.data); } catch { return { raw: r.data }; }
 }
 
-// 读文件（返回内容 + sha）
-export async function read() {
-  const r = await withRetry('GET', `/repos/${REPO}/contents/${FILE}`);
+// 读文件（返回内容 + sha）—— 支持指定仓库/路径（金库读 secrets.json 时用）
+export async function read(repo = REPO, file = FILE) {
+  const r = await withRetry('GET', `/repos/${repo}/contents/${file}`);
   const d = parse(r);
   if (r.status !== 200) return { ok: false, status: r.status, error: d.message || r.data };
   return { ok: true, sha: d.sha, content: JSON.parse(Buffer.from(d.content, 'base64').toString('utf8')) };
+}
+
+// 读任意路径（rename 语义更清晰，供 secrets.mjs 调用）
+export async function readPath(repo, file) {
+  return await read(repo, file);
 }
 
 // 写文件（带 sha 乐观锁，冲突自动重试）
