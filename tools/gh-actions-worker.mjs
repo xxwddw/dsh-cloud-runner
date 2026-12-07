@@ -8,10 +8,15 @@
  * 它与本地 DSHM、Cloady 云端 DSH 连同一个 GitHub 任务队列，
  * 三端互为热备：谁在线谁领，一端关机另一端接手。
  *
- * 架构（重要）：执行器跑在【公开仓库】（免费不限分钟），但信箱在【私有仓库】。
+ * 架构（重要）—— 隐私隔离：
+ *   执行器跑在【公开仓库】（免费不限分钟，只出 CPU/内存），
+ *   信箱【和所有密钥】都在【私有仓库】xxwddw/ttt —— 公开仓库零隐私落地。
  *   GITHUB_TOKEN 只在自己仓库有效，跨仓库读写私有信箱必须用 PAT。
  *   把 PAT 存到公开仓库的 Secret（名 DSH_HUB_TOKEN），workflow 注入为 GITHUB_TOKEN。
- *   GH_REPO 指向私有信箱仓库（与 workflow 所在仓库不同）——两者解耦。
+ *   这把 PAT 是唯一的"过桥钥匙"，且日志自动打码；业务 API Key 从不碰公开仓库。
+ *
+ *   启动时从私有金库 hub/secrets.json 读密钥到【内存】→ 注入 env → 用完即弃。
+ *   任何日志/结果/错误都经 redact() 脱敏，密钥值绝不外泄。
  *
  * 因为公开仓库免费不限分钟，空闲时【不退出】，持续轮询直到接近 6h 上限，
  * 到点被 GitHub 强制结束后由 cron 重新拉起，等于准常驻第二云端。
@@ -20,19 +25,27 @@
  *   echo    { text }                       测试
  *   shell   { command }                    在 Actions runner 本机执行（2核7GB，可编译/下载/重活）
  *   js      { expression }                 用 Playwright/浏览器执行（需 Actions 装浏览器，见 workflow）
- *   http    { url, method, body }          runner 主动发 HTTP（能访问外网，绕开本地网络限制）
+ *   http    { url, method, body, useSecret?, secretHeader? }
+ *                                          runner 主动发 HTTP；useSecret 指定金库键名，
+ *                                          自动从内存注入（如 Authorization: Bearer <key>），
+ *                                          payload 里只写键名，永不写密钥值
+ *   llm     { provider, model, messages, secretKey? }
+ *                                          用金库里的 API Key 调大模型 API（默认 DeepSeek），
+ *                                          Key 从内存取，结果脱敏后写回私有信箱
  *
  * 环境变量（workflow 自动注入）：
  *   GITHUB_TOKEN    私有信箱的 PAT（存于公开仓库 Secret: DSH_HUB_TOKEN）
  *   GH_REPO         私有信箱仓库（如 xxwddw/ttt，注意不是 workflow 所在仓库）
  *   GH_FILE         hub/tasks.json
+ *   VAULT_REPO      金库仓库（默认同 GH_REPO）
+ *   VAULT_FILE      金库文件（默认 hub/secrets.json）
  *   WORKER_ID       gh-actions-01
  *   MAX_RUN_MS      单次 run 最长毫秒，默认 21000000（5h50m）
  *   TASK_TIMEOUT_MS 单任务超时，默认 300000（5min）
  */
 import { execSync } from 'node:child_process';
-import { read } from './ghstore.mjs';
 import { mutate } from './ghstore.mjs';
+import { loadSecrets, injectToEnv, clearFromEnv, makeRedactor } from './secrets.mjs';
 
 const WORKER_ID = process.env.WORKER_ID || 'gh-actions-01';
 const MAX_RUN_MS = Number(process.env.MAX_RUN_MS || 21000000);
@@ -44,7 +57,37 @@ let running = true;
 process.on('SIGTERM', () => { running = false; });
 process.on('SIGINT', () => { running = false; });
 
-function log(...a) { console.log(`[${new Date().toISOString()}][${WORKER_ID}]`, ...a); }
+// 密钥：从私有金库读到内存，注入 env；redact 用于对一切输出脱敏
+let SECRETS = {};
+let redact = (x) => x;   // 加载密钥前先给个恒等函数
+
+function log(...a) {
+  const safe = a.map((x) => redact(x));
+  console.log(`[${new Date().toISOString()}][${WORKER_ID}]`, ...safe);
+}
+
+// 递归脱敏：保持对象结构，只把字符串里的密钥值替换掉（结果写回信箱前必用）
+function deepRedact(value) {
+  if (typeof value === 'string') return redact(value);
+  if (Array.isArray(value)) return value.map(deepRedact);
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) out[k] = deepRedact(v);
+    return out;
+  }
+  return value;
+}
+
+// 启动时从私有仓库金库加载密钥到内存（不落盘）；失败不致命，允许无密钥任务照常跑
+async function initSecrets() {
+  const r = await loadSecrets();
+  if (!r.ok) { log('⚠ 金库读取失败（无密钥任务仍可跑）: ' + r.error); return; }
+  SECRETS = r.secrets || {};
+  injectToEnv(SECRETS);
+  redact = makeRedactor(SECRETS);
+  const names = Object.keys(SECRETS);
+  log(`🔐 金库已加载 ${names.length} 个密钥到内存（只列键名）: ${names.join(', ') || '(空)'}`);
+}
 
 // 领一个任务（复用 taskhub 的原子认领逻辑，内联避免 import 时执行 CLI）
 async function claim() {
@@ -67,7 +110,7 @@ async function done(id, result) {
   return await mutate((s) => {
     const t = s.tasks.find((x) => x.id === id);
     if (!t) return null;
-    t.status = 'done'; t.result = result; t.doneAt = Date.now();
+    t.status = 'done'; t.result = deepRedact(result); t.doneAt = Date.now();
     return s;
   }, 8, EMPTY);
 }
@@ -78,7 +121,7 @@ async function fail(id, err) {
     if (!t) return null;
     if ((t.attempts || 0) >= 5) t.status = 'failed';
     else { t.status = 'pending'; t.claimedBy = null; t.claimedAt = null; }
-    t.lastError = String(err || '').slice(0, 300);
+    t.lastError = redact(String(err || '')).slice(0, 300);
     return s;
   }, 8, EMPTY);
 }
@@ -91,14 +134,39 @@ async function execute(task) {
     case 'shell':
       return { output: execSync(p.command, { encoding: 'utf8', timeout: TASK_TIMEOUT_MS, maxBuffer: 10 * 1024 * 1024 }) };
     case 'http': {
+      // useSecret 只写金库键名；密钥值从内存取，绝不来自 payload（payload 会落私有信箱且可能转手）
+      const headers = { ...(p.headers || {}) };
+      if (p.useSecret) {
+        const v = SECRETS[p.useSecret];
+        if (!v) return { error: `金库中无密钥 ${p.useSecret}（只认键名，不接值）` };
+        const headerName = p.secretHeader || 'Authorization';
+        const prefix = p.secretPrefix === null ? '' : (p.secretPrefix || 'Bearer ');
+        headers[headerName] = prefix + v;
+      }
       const res = await fetch(p.url, {
         method: p.method || 'GET',
-        headers: p.headers || {},
+        headers,
         ...(p.body ? { body: typeof p.body === 'string' ? p.body : JSON.stringify(p.body) } : {}),
         signal: AbortSignal.timeout(TASK_TIMEOUT_MS),
       });
       const text = await res.text();
       return { status: res.status, body: text.slice(0, 100000) };
+    }
+    case 'llm': {
+      // 用金库里的 API Key 调大模型（默认 DeepSeek），Key 从内存取，payload 只给键名
+      const keyName = p.secretKey || 'DEEPSEEK_API_KEY';
+      const apiKey = SECRETS[keyName];
+      if (!apiKey) return { error: `金库中无密钥 ${keyName}，请先在私有仓库 hub/secrets.json 配置` };
+      const base = p.baseUrl || 'https://api.deepseek.com/v1';
+      const model = p.model || 'deepseek-chat';
+      const res = await fetch(`${base}/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
+        body: JSON.stringify({ model, messages: p.messages || [], ...(p.temperature != null ? { temperature: p.temperature } : {}) }),
+        signal: AbortSignal.timeout(TASK_TIMEOUT_MS),
+      });
+      const data = await res.json().catch(() => ({}));
+      return { status: res.status, model, answer: data.choices?.[0]?.message?.content || null, raw: data };
     }
     case 'js': {
       // 若 workflow 装了 chromium，可用 Playwright 执行；没装则给出清晰提示
@@ -118,7 +186,8 @@ async function execute(task) {
   }
 }
 
-log(`启动，仓库=${process.env.GH_REPO} 身份=${WORKER_ID} 单次上限=${Math.round(MAX_RUN_MS/60000)}分钟`);
+log(`启动，任务信箱=${process.env.GH_REPO} 身份=${WORKER_ID} 单次上限=${Math.round(MAX_RUN_MS/60000)}分钟`);
+await initSecrets();   // 从私有金库读密钥到内存（不落盘）
 let idle = 0;
 while (running && Date.now() - started < MAX_RUN_MS - 60000) {
   try {
@@ -146,4 +215,6 @@ while (running && Date.now() - started < MAX_RUN_MS - 60000) {
     await new Promise((r) => setTimeout(r, POLL_MS * 2));
   }
 }
-log('本轮结束，总运行 ' + Math.round((Date.now() - started) / 1000) + 's');
+clearFromEnv(SECRETS);   // 用完即弃：从内存清除所有密钥
+SECRETS = {};
+log('本轮结束，总运行 ' + Math.round((Date.now() - started) / 1000) + 's（密钥已从内存清除）');
