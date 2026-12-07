@@ -78,6 +78,13 @@ function deepRedact(value) {
   return value;
 }
 
+// 取密钥值：若是轮换池（数组），每次随机挑一个，实现插件式轮换调用
+function pickSecret(name) {
+  const v = SECRETS[name];
+  if (v == null) return null;
+  return Array.isArray(v) ? v[Math.floor(Math.random() * v.length)] : v;
+}
+
 // 启动时从私有仓库金库加载密钥到内存（不落盘）；失败不致命，允许无密钥任务照常跑
 async function initSecrets() {
   const r = await loadSecrets();
@@ -137,7 +144,7 @@ async function execute(task) {
       // useSecret 只写金库键名；密钥值从内存取，绝不来自 payload（payload 会落私有信箱且可能转手）
       const headers = { ...(p.headers || {}) };
       if (p.useSecret) {
-        const v = SECRETS[p.useSecret];
+        const v = pickSecret(p.useSecret);
         if (!v) return { error: `金库中无密钥 ${p.useSecret}（只认键名，不接值）` };
         const headerName = p.secretHeader || 'Authorization';
         const prefix = p.secretPrefix === null ? '' : (p.secretPrefix || 'Bearer ');
@@ -155,7 +162,7 @@ async function execute(task) {
     case 'llm': {
       // 用金库里的 API Key 调大模型（默认 DeepSeek），Key 从内存取，payload 只给键名
       const keyName = p.secretKey || 'DEEPSEEK_API_KEY';
-      const apiKey = SECRETS[keyName];
+      const apiKey = pickSecret(keyName);
       if (!apiKey) return { error: `金库中无密钥 ${keyName}，请先在私有仓库 hub/secrets.json 配置` };
       const base = p.baseUrl || 'https://api.deepseek.com/v1';
       const model = p.model || 'deepseek-chat';
