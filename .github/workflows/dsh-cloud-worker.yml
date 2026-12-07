@@ -1,7 +1,10 @@
 name: DSH 云端执行端（公开仓库 · 第二个云端）
 
-# 架构：本 workflow 跑在【公开仓库】（免费不限分钟），信箱在【私有仓库】xxwddw/ttt。
-#   GITHUB_TOKEN 只在自己仓库有效，跨仓库读写私有信箱必须用 PAT。
+# 架构（隐私隔离）：本 workflow 跑在【公开仓库】（免费不限分钟，只出 CPU/内存）。
+#   信箱【和所有密钥】都在【私有仓库】xxwddw/ttt —— 公开仓库零隐私落地。
+#   唯一存在本公开仓库的 secret 是一把"过桥钥匙"DSH_HUB_TOKEN（读私有仓库的 PAT，
+#   仅用于取任务/取密钥/回写结果，日志自动打码；它本身不含任何业务 API Key）。
+#   业务 API Key 只存私有仓库 hub/secrets.json，runner 运行时读到内存、用完即弃。
 #   需在本仓库 Settings → Secrets and variables → Actions 新建 secret：
 #     DSH_HUB_TOKEN = 一个有私有信箱仓库 Contents 读写权限的 PAT
 #
@@ -49,6 +52,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.DSH_HUB_TOKEN }}
           GH_REPO: xxwddw/ttt           # 私有信箱仓库（不是本仓库）
           GH_FILE: hub/tasks.json
+          VAULT_REPO: xxwddw/ttt        # 私有金库仓库（与信箱同一个私有仓库）
+          VAULT_FILE: hub/secrets.json  # 业务 API Key 只存这里，公开仓库零落地
           GH_DIRECT: '1'                # Actions 网络正常，直连 api.github.com
           WORKER_ID: gh-actions-01
           MAX_RUN_MS: '21200000'        # 5h53m，给强制结束留余量
