@@ -1,0 +1,56 @@
+name: DSH 云端执行端（公开仓库 · 第二个云端）
+
+# 架构：本 workflow 跑在【公开仓库】（免费不限分钟），信箱在【私有仓库】xxwddw/ttt。
+#   GITHUB_TOKEN 只在自己仓库有效，跨仓库读写私有信箱必须用 PAT。
+#   需在本仓库 Settings → Secrets and variables → Actions 新建 secret：
+#     DSH_HUB_TOKEN = 一个有私有信箱仓库 Contents 读写权限的 PAT
+#
+# 触发：
+#   1. 定时：每 6 小时拉起一次（单 job 上限 6h，跑满到点由下次拉起接力；cron 用 UTC）
+#   2. 手动：Actions 页面点 Run workflow
+# 注：公开仓库标准 runner（2核CPU/7GB内存）免费不限分钟，所以 worker 空闲不退出，
+#     持续驻留到接近 6h 上限，被强制结束后 cron 再拉起 = 准常驻第二云端。
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'      # 每 6 小时（UTC）；也可用 */10 更频繁拉起
+  workflow_dispatch:
+
+# 公开仓库里 GITHUB_TOKEN 只读即可（我们用 Secret 里的 PAT 访问私有信箱）
+permissions:
+  contents: read
+
+# 上一次没跑完不重复拉起（避免并发写私有信箱冲突）
+concurrency:
+  group: dsh-cloud-worker
+  cancel-in-progress: false
+
+jobs:
+  worker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355   # 5h55m，低于 6h 硬上限
+    steps:
+      - name: 检出本仓库（工具代码在此）
+        uses: actions/checkout@v4
+
+      - name: 装 Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # 如需浏览器任务(js kind)，取消下面注释（Playwright + Chromium，约占 400MB）
+      # 注意：Actions 无登录态，需登录态的活仍靠浏览器桥接服务。
+      # - name: 装浏览器（可选）
+      #   run: npm i playwright && npx playwright install chromium --with-deps
+
+      - name: 启动云端执行端（连私有信箱）
+        env:
+          # ★ 私有信箱的 PAT，从本公开仓库的 Secret 注入（不要写死！）
+          GITHUB_TOKEN: ${{ secrets.DSH_HUB_TOKEN }}
+          GH_REPO: xxwddw/ttt           # 私有信箱仓库（不是本仓库）
+          GH_FILE: hub/tasks.json
+          GH_DIRECT: '1'                # Actions 网络正常，直连 api.github.com
+          WORKER_ID: gh-actions-01
+          MAX_RUN_MS: '21200000'        # 5h53m，给强制结束留余量
+          TASK_TIMEOUT_MS: '300000'
+        run: node tools/gh-actions-worker.mjs
