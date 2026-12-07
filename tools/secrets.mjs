@@ -37,7 +37,13 @@ export async function loadSecrets() {
   for (const [k, v] of Object.entries(obj)) {
     // 忽略下划线开头的说明性字段（如 _说明），只加载真正的密钥
     if (k.startsWith('_')) continue;
-    if (typeof v === 'string' && v.length > 0) secrets[k] = v;
+    // 单值密钥
+    if (typeof v === 'string' && v.length > 0) { secrets[k] = v; continue; }
+    // 轮换池：数组密钥（插件轮换调用用）—— 保留整个数组，runner 每次随机取一个
+    if (Array.isArray(v)) {
+      const arr = v.filter((x) => typeof x === 'string' && x.length > 0);
+      if (arr.length) secrets[k] = arr;
+    }
   }
   return { ok: true, secrets, repo: VAULT_REPO, file: VAULT_FILE };
 }
@@ -61,6 +67,7 @@ export function clearFromEnv(secrets) {
 // 用于日志、任务结果、错误信息——确保密钥值永不外泄到公开仓库日志或回写结果
 export function makeRedactor(secrets) {
   const vals = Object.values(secrets)
+    .flatMap((v) => (Array.isArray(v) ? v : [v]))   // 轮换池数组里的每个值都要脱敏
     .filter((v) => typeof v === 'string' && v.length >= 4)
     .sort((a, b) => b.length - a.length); // 长值先替换，避免短值先命中
   return function redact(text) {
