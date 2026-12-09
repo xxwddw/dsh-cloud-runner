@@ -1,11 +1,17 @@
 name: DSH 云端执行端（公开仓库 · 第二个云端）
 
-# 架构（隐私隔离）：本 workflow 跑在【公开仓库】（免费不限分钟，只出 CPU/内存）。
-#   信箱【和所有密钥】都在【私有仓库】xxwddw/ttt —— 公开仓库零隐私落地。
-#   唯一存在本公开仓库的 secret 是一把"过桥钥匙"DSH_HUB_TOKEN（读私有仓库的 PAT，
-#   仅用于取任务/取密钥/回写结果，日志自动打码；它本身不含任何业务 API Key）。
-#   业务 API Key 只存私有仓库 hub/secrets.json，runner 运行时读到内存、用完即弃。
-#   需在本仓库 Settings → Secrets and variables → Actions 新建 secret：
+# 架构：本 workflow 跑在【公开仓库】（免费不限分钟，只出 CPU/内存）。
+#   任务信箱在【私有仓库】xxwddw/ttt，需一把"过桥钥匙"DSH_HUB_TOKEN（PAT，日志自动打码）。
+#
+#   业务 API Key 有两种放法，runner 两种都支持（二选一即可）：
+#   (A) 私有仓库 hub/secrets.json —— 三端共享，PAT 读取；适合本地/云端都要用同一把 key。
+#   (B) 本公开仓库的 Actions Secrets —— GitHub 官方加密保险箱：服务端加密、写入不可回读、
+#       日志自动打码，**公开仓库也能安全放**。只需在下方 env: 加一行即可，无需经私有仓库。
+#       例：在 Settings → Secrets → Actions 新建 DEEPSEEK_API_KEY，然后 env: 里加
+#           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+#       轮换池可填逗号分隔：sk-a,sk-b,sk-c（runner 每次随机取一个）。
+#
+#   必须新建的 secret：
 #     DSH_HUB_TOKEN = 一个有私有信箱仓库 Contents 读写权限的 PAT
 #
 # 触发：
@@ -53,8 +59,11 @@ jobs:
           GH_REPO: xxwddw/ttt           # 私有信箱仓库（不是本仓库）
           GH_FILE: hub/tasks.json
           VAULT_REPO: xxwddw/ttt        # 私有金库仓库（与信箱同一个私有仓库）
-          VAULT_FILE: hub/secrets.json  # 业务 API Key 只存这里，公开仓库零落地
+          VAULT_FILE: hub/secrets.json  # 放法 A：私有金库（放法 B 不用这个也行）
           GH_DIRECT: '1'                # Actions 网络正常，直连 api.github.com
+          # 放法 B：公开仓库保险箱，取消注释并先在 Settings→Secrets 建同名 secret 即可
+          # DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          # FALLBACKKEYS_POOL: ${{ secrets.FALLBACKKEYS_POOL }}   # sk-a,sk-b,sk-c 逗号分隔=轮换池
           WORKER_ID: gh-actions-01
           MAX_RUN_MS: '21200000'        # 5h53m，给强制结束留余量
           TASK_TIMEOUT_MS: '300000'
