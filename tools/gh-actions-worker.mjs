@@ -85,15 +85,33 @@ function pickSecret(name) {
   return Array.isArray(v) ? v[Math.floor(Math.random() * v.length)] : v;
 }
 
-// 启动时从私有仓库金库加载密钥到内存（不落盘）；失败不致命，允许无密钥任务照常跑
+// 启动时加载密钥到内存（不落盘）。两个来源都支持：
+//   A) 私有仓库金库 hub/secrets.json —— 三端共享，需 PAT（现有方式）
+//   B) 公开仓库 Actions Secrets 保险箱 —— workflow 用 env: 注入，GitHub 官方加密，
+//      公开仓库同样安全（服务端加密、写入不可回读、日志自动打码）。env 里的业务 key 合并进来，同名覆盖 A。
+// 失败不致命，允许无密钥任务照常跑。
 async function initSecrets() {
   const r = await loadSecrets();
-  if (!r.ok) { log('⚠ 金库读取失败（无密钥任务仍可跑）: ' + r.error); return; }
-  SECRETS = r.secrets || {};
+  if (!r.ok) log('⚠ 私有金库读取失败（Actions Secrets 注入的密钥仍可用）: ' + r.error);
+  SECRETS = (r.ok && r.secrets) ? { ...r.secrets } : {};
+
+  // 合并 workflow 从 Actions Secrets 注入的业务 key。
+  // 排除 GITHUB_TOKEN / GH_* / VAULT_* 等架构变量——它们是门卡和配置，不是业务密钥。
+  const RESERVED = /^(GITHUB_|GH_|VAULT_|ACTIONS_|RUNNER_|CI$|WORKER_ID$|MAX_RUN_MS$|TASK_TIMEOUT_MS$|POLL_MS$|HOME$|PATH$|PWD$|SHELL$)/i;
+  const KEYISH = /(API[_-]?KEY|APIKEY|_KEY$|_TOKEN$|_SECRET$|_PASSWORD$|_POOL$|^SK_)/i;
+  let fromEnv = 0;
+  for (const [k, v] of Object.entries(process.env)) {
+    if (!v || v.length < 8 || RESERVED.test(k) || !KEYISH.test(k)) continue;
+    // 逗号分隔 → 轮换池数组（可直接填 sk-a,sk-b,sk-c）
+    SECRETS[k] = v.includes(',') ? v.split(',').map((s) => s.trim()).filter(Boolean) : v;
+    fromEnv++;
+  }
+
   injectToEnv(SECRETS);
   redact = makeRedactor(SECRETS);
   const names = Object.keys(SECRETS);
-  log(`🔐 金库已加载 ${names.length} 个密钥到内存（只列键名）: ${names.join(', ') || '(空)'}`);
+  log(`🔐 已加载 ${names.length} 个密钥到内存（只列键名）: ${names.join(', ') || '(空)'}`);
+  if (fromEnv) log(`   └ 其中 ${fromEnv} 个来自公开仓库 Actions Secrets 保险箱`);
 }
 
 // 领一个任务（复用 taskhub 的原子认领逻辑，内联避免 import 时执行 CLI）
