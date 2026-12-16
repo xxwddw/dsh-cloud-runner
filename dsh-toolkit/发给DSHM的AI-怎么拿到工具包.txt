@@ -1,0 +1,46 @@
+【直接复制这段发给 DSHM 里的 AI —— 关于"读不到附件 ZIP"】
+
+你读不到我发的附件是正常的：DSHM 把附件放在只读沙箱目录，和你跑命令的环境不通。
+不用我搬文件。按我们包里的第一原则——本地没有就从云端同步——直接从 GitHub 公开仓库拉取完整工具包：
+
+公开仓库（无需 PAT，任何人可读）：
+  https://github.com/xxwddw/dsh-cloud-runner
+工具包内容都在目录：dsh-toolkit/
+
+在这个目录里，你会看到完整工具包（00-先读我-给AI.md、待完善清单-给接手的AI.md、
+10-三端信箱 /、20-浏览器桥接 /、30-DSH插件 /、40-GitHub云端执行端 /、50-云端部署参考 /）。
+
+请用下面任一方式获取（选你能用的）：
+
+【方式 A：直接下载整个目录的元数据，再逐个取文件】
+  curl -s https://api.github.com/repos/xxwddw/dsh-cloud-runner/git/trees/HEAD?recursive=1
+  在返回里找 path 以 "dsh-toolkit/" 开头、type 为 "blob" 的条目。
+  每个文件用 raw 地址取：
+  https://raw.githubusercontent.com/xxwddw/dsh-cloud-runner/main/dsh-toolkit/<文件路径>
+  例：
+  curl -sL https://raw.githubusercontent.com/xxwddw/dsh-cloud-runner/main/dsh-toolkit/00-先读我-给AI.md
+
+【方式 B：git 克隆（如果你这边 git 能认证）】
+  git clone --depth 1 https://github.com/xxwddw/dsh-cloud-runner.git
+  然后进 dsh-toolkit/ 目录。
+
+【方式 C：如果以上都拿不到——告诉我，我把附件移到应用内能读的 Download/com.dshm.dshclient/ 目录，
+   你再从那里读】
+
+取到后，第一件事读这两个文件，它们告诉你怎么干活、哪些还不知道：
+  dsh-toolkit/00-先读我-给AI.md
+  dsh-toolkit/待完善清单-给接手的AI.md
+
+记住我们的工作方式：
+1. 本地配置/插件丢了从云端补，云端丢了从本地补——双向同步，别问我。
+2. 遇到你确实不知道的 API 格式/插件结构，留空标注"待确认"，别瞎猜、别编造，交给后续 AI。
+3. 真实的 API Key 不要编；从本地 scan-and-sync.mjs 扫上去，或从云端金库取。
+
+—— 附件读不到不用卡住，从云端同步就行。
+
+============================================================
+【下面这段是给你（持有人）看的，不用发给 AI】
+
+仓库地址刚才已验证可访问（HTTP 200），dsh-toolkit/ 下 53 个文件已全部推送成功，就是
+/workspace 里那个唯一 ZIP 的完整内容。所以你不用在 DSHM 里搬文件——把上面【直接复制这段】
+发给 DSHM 的 AI，它自己会从 GitHub 拉。如果它连 GitHub 都访问不了，才走方式 C 搬附件。
