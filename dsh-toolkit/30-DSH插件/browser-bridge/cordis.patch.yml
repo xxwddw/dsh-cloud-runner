@@ -1,0 +1,9 @@
+# 把 browser-bridge 插件插入 DSH 配置。
+# config 里的 endpoint 是远程浏览器服务的地址；token 是鉴权密钥。
+# 云端 DSH 和本地 DSHM 用同一份插件，只需改 endpoint 指向各自的浏览器服务。
+- insert:
+    - id: browser-bridge
+      name: ./src/index.mjs
+      config:
+        endpoint: http://127.0.0.1:8787
+        token: ''
