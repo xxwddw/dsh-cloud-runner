@@ -1,0 +1,3 @@
+# 公网地址示例。实际运行时由 refresh_url.sh 自动写入 bridge_url.txt。
+# 免费隧道地址会轮换，两端务必读 bridge_url.txt 最新值，不要写死。
+https://你的隧道地址.app.lhr.life
