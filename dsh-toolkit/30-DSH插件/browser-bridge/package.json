@@ -1,0 +1,16 @@
+{
+  "name": "dsh-browser-bridge",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "src/index.mjs",
+  "description": "让 DSH 借用远程浏览器（可过人机验证、共享登录态）的工具插件",
+  "files": ["src/index.mjs", "cordis.patch.yml"],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "dsh": ">=0.2.0 <0.3.0"
+  }
+}
