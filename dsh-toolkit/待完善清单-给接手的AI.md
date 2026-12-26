@@ -62,7 +62,9 @@
 | 私有金库 + 隐私隔离 | ✅ 完成 | `40-GitHub云端执行端/`，Key 只读进内存、日志脱敏、用完清除 |
 | 全量密钥扫描同步器 | ✅ 完成并验证 | `scan-and-sync.mjs`，实测扫出普通/轮换池/第三方 key 各类型，脱敏正确 |
 | 云端轮换池支持 | ✅ 完成并推送 | `secrets.mjs` 支持数组、`gh-actions-worker.mjs` 的 `pickSecret()` 随机轮换；已推到公开仓库 tools/（HTTP 200） |
-| 工具包 ZIP | ✅ 完整 | 解压校验通过，136KB |
+| **三端端到端打通（里程碑）** | ✅ **完成并实测（2026-12-26）** | 投 `shell uname -a` 任务进 `hub/tasks.json` → `gh-actions-01` 云端 runner 领走执行 → **约 1.2 秒回传** `Linux ... azure ... x86_64 GNU/Linux`；azure runner = 境外出口 IP，「中国 IP 不可用的站点/API 投给云端用境外 IP 跑」链路已通。两端分别投的任务均 done |
+| **DSHM 正式装好浏览器插件** | ✅ 完成（2026-12-26） | 用宿主正规安装器装 `github:xxwddw/dsh-browser-bridge`（根目录即标准 bundle），`list_bundles` 已收录、7 个 `browser_*` 工具挂载；endpoint/token 留空 TODO 待中心节点就绪 |
+| 工具包 ZIP | ✅ 完整 | 解压校验通过，约 148KB |
 
 **当前 token 状态**（实测，2026-12-07）：
 - 历史 token #1：`401 Bad credentials`，已失效。
@@ -102,8 +104,9 @@
 **你要做的**：需要用时先验证 `50-云端部署参考/` 里的访问地址是否还有效，不行就按记录重建。
 
 ### ❓ 5. 云端 runner 的 llm 任务是否真的能调通
-`pickSecret()` 轮换逻辑已写好并推送，但**金库里还没有真实 Key**（`DEEPSEEK_API_KEY` 为空），
-所以 llm 任务从未用真实 key 端到端跑过。
+已确认 `shell` 任务端到端通（见「一、已完成」的里程碑行，runner 1.2 秒回传、境外 IP）。
+但 `pickSecret()` 的 **llm 任务**仍需真实 Key——**金库里 `DEEPSEEK_API_KEY` 目前为空**（未填真实值），
+所以 llm 任务还没用真实 key 跑过。
 **你要做的**：等扫描同步把真实 key 写进金库后，投一个 `llm` 任务验证：① 能调通 ② 轮换池确实轮换 ③ 日志无 key 泄漏。
 
 ### ❓ 6. PAT 轮换
