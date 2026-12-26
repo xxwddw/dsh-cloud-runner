@@ -64,6 +64,7 @@
 | 云端轮换池支持 | ✅ 完成并推送 | `secrets.mjs` 支持数组、`gh-actions-worker.mjs` 的 `pickSecret()` 随机轮换；已推到公开仓库 tools/（HTTP 200） |
 | **三端端到端打通（里程碑）** | ✅ **完成并实测（2026-12-26）** | 投 `shell uname -a` 任务进 `hub/tasks.json` → `gh-actions-01` 云端 runner 领走执行 → **约 1.2 秒回传** `Linux ... azure ... x86_64 GNU/Linux`；azure runner = 境外出口 IP，「中国 IP 不可用的站点/API 投给云端用境外 IP 跑」链路已通。两端分别投的任务均 done |
 | **DSHM 正式装好浏览器插件** | ✅ 完成（2026-12-26） | 用宿主正规安装器装 `github:xxwddw/dsh-browser-bridge`（根目录即标准 bundle），`list_bundles` 已收录、7 个 `browser_*` 工具挂载；endpoint/token 留空 TODO 待中心节点就绪 |
+| **Cloady 云端 `cloud-01` 常驻 worker** | ✅ **完成并实测（2026-12-26 17:12）** | Cloady 容器 `/data/dsh/hub/cloud-worker.mjs` 常驻轮询 GitHub 信箱，`setsid` + `start.sh` 自启；`id=3` 旧 pending 任务与 `id=5` 新任务均被 `cloud-01` 约 1 秒领走回传，队列 5/5 done。三端全部在线 |
 | **C 类秒级控制端点组件** | ✅ 组件完成并实测（2026-12-26） | `60-秒级控制端点/`，零依赖常驻服务 + Node/Python 双客户端，实测 401 鉴权、脱敏、秒级（2~5ms）回传；待部署到常驻公网节点（地址留空 TODO） |
 | 工具包 ZIP | ✅ 完整 | 解压校验通过，约 148KB |
 
@@ -100,9 +101,19 @@
 - 插件能否正常注册工具并调用？
 **你要做的**：本地 DSH 在线时逐个实测，把踩坑写进 `部署状态记录.md`。
 
-### ❓ 4. Cloady 云端 DSH 的当前可用状态
-早期部署成功过，但 Cloady 免费额度、域名可能变化（记录里提到"域名重建变化"）。
-**你要做的**：需要用时先验证 `50-云端部署参考/` 里的访问地址是否还有效，不行就按记录重建。
+### ✅ 4. Cloady 云端 DSH 的当前可用状态（2026-12-26 17:12 已解决）
+`https://docker-compose-yml-j4rtyuue-sunny-forest-6.cloady.io` 在线，DSH web 稳定运行 20 天+，会话有效到 2027-01-25（QQ 账号 `abc19950269750@qq.com`）。
+
+**`cloud-01` 已是第三个真正在线的身体**：
+- 容器 `/data/dsh/hub/` 常驻 `cloud-worker.mjs`（轮询 `xxwddw/ttt/hub/tasks.json`，2.5s 间隔，乐观锁 claim/done/fail，PAT 只存 `/data/dsh/hub/.env` 600 权限）。
+- 用 `setsid` 脱离 exec 进程组（PPID=1），并写进 `/data/dsh/start.sh`，容器重启自动拉起 + 崩溃自拉起。
+- 容器可直连 `api.github.com`（HTTP/2 200），`GH_DIRECT=1`，不需要沙箱的 IP 绕过。
+- **端到端实测**：之前一直 pending 的 `id=3`（`to: cloud-01`）被领走并回传 `CLOUDY-PROBE`；新投 `id=5` 约 1.1 秒完成，回传 `CLOUD01_LIVE / dsh-58d8c4964-vpsz4`。队列 5/5 全部 done。
+
+**三端全部在线**：本地 DSHM（按需）、Cloady 云端 `cloud-01`（常驻 2.5s 轮询）、GitHub Actions `gh-actions-01`（境外 azure IP）。投 `to: any` 谁先领谁干；指定 `to: cloud-01` / `to: gh-actions-01` 可定向。
+
+**复现/修复方法**：`cloud-worker.mjs` 已归档在本工具包 `10-三端信箱/`；若容器 worker 掉了，走 Cloady exec 重新 `setsid` 拉起即可；`start.sh` 见 `50-云端部署参考/start.sh`。
+Cloady 也适合承载 `60-秒级控制端点/control-server.mjs`（需公网 HTTP 端点）和浏览器中心 `browser-service/server.mjs`，按需部署。
 
 ### ❓ 5. 云端 runner 的 llm 任务是否真的能调通
 已确认 `shell` 任务端到端通（见「一、已完成」的里程碑行，runner 1.2 秒回传、境外 IP）。
