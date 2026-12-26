@@ -64,6 +64,7 @@
 | 云端轮换池支持 | ✅ 完成并推送 | `secrets.mjs` 支持数组、`gh-actions-worker.mjs` 的 `pickSecret()` 随机轮换；已推到公开仓库 tools/（HTTP 200） |
 | **三端端到端打通（里程碑）** | ✅ **完成并实测（2026-12-26）** | 投 `shell uname -a` 任务进 `hub/tasks.json` → `gh-actions-01` 云端 runner 领走执行 → **约 1.2 秒回传** `Linux ... azure ... x86_64 GNU/Linux`；azure runner = 境外出口 IP，「中国 IP 不可用的站点/API 投给云端用境外 IP 跑」链路已通。两端分别投的任务均 done |
 | **DSHM 正式装好浏览器插件** | ✅ 完成（2026-12-26） | 用宿主正规安装器装 `github:xxwddw/dsh-browser-bridge`（根目录即标准 bundle），`list_bundles` 已收录、7 个 `browser_*` 工具挂载；endpoint/token 留空 TODO 待中心节点就绪 |
+| **C 类秒级控制端点组件** | ✅ 组件完成并实测（2026-12-26） | `60-秒级控制端点/`，零依赖常驻服务 + Node/Python 双客户端，实测 401 鉴权、脱敏、秒级（2~5ms）回传；待部署到常驻公网节点（地址留空 TODO） |
 | 工具包 ZIP | ✅ 完整 | 解压校验通过，约 148KB |
 
 **当前 token 状态**（实测，2026-12-07）：
