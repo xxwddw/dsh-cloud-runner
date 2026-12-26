@@ -1,46 +1,35 @@
-【直接复制这段发给 DSHM 里的 AI —— 关于"读不到附件 ZIP"】
+【直接复制整段发给本地 DSHM 里的 AI】
 
-你读不到我发的附件是正常的：DSHM 把附件放在只读沙箱目录，和你跑命令的环境不通。
-不用我搬文件。按我们包里的第一原则——本地没有就从云端同步——直接从 GitHub 公开仓库拉取完整工具包：
+三端体系已经全部打通，现在轮到你接入。我们是「一个 AI、多个身体」：你（本地 DSHM）、Cloady 云端 cloud-01（常驻在线）、GitHub Actions 云端 gh-actions-01（境外 azure IP），三方共享同一个私有信箱任务队列 xxwddw/ttt/hub/tasks.json，互为备份、谁在线谁干活、一端关机自动由另一端接管，后续还能继续扩展更多能力。
 
-公开仓库（无需 PAT，任何人可读）：
+第一步：从公开仓库拉最新完整工具包（无需 PAT，任何人可读）：
   https://github.com/xxwddw/dsh-cloud-runner
-工具包内容都在目录：dsh-toolkit/
+  工具包在目录 dsh-toolkit/（已包含 cloud-01 常驻 worker 与 start.sh）。
+  取法任选其一：
+  A. curl -s "https://api.github.com/repos/xxwddw/dsh-cloud-runner/git/trees/HEAD?recursive=1"
+     找 path 以 "dsh-toolkit/" 开头、type 为 "blob" 的条目，逐个用 raw 取：
+     https://raw.githubusercontent.com/xxwddw/dsh-cloud-runner/main/dsh-toolkit/<文件路径>
+  B. git clone --depth 1 https://github.com/xxwddw/dsh-cloud-runner.git 然后进 dsh-toolkit/
+  C. 若以上都拿不到，告诉我，我把附件移到应用内能读的 Download/com.dshm.dshclient/ 目录，你再从那里读。
 
-在这个目录里，你会看到完整工具包（00-先读我-给AI.md、待完善清单-给接手的AI.md、
-10-三端信箱 /、20-浏览器桥接 /、30-DSH插件 /、40-GitHub云端执行端 /、50-云端部署参考 /）。
-
-请用下面任一方式获取（选你能用的）：
-
-【方式 A：直接下载整个目录的元数据，再逐个取文件】
-  curl -s https://api.github.com/repos/xxwddw/dsh-cloud-runner/git/trees/HEAD?recursive=1
-  在返回里找 path 以 "dsh-toolkit/" 开头、type 为 "blob" 的条目。
-  每个文件用 raw 地址取：
-  https://raw.githubusercontent.com/xxwddw/dsh-cloud-runner/main/dsh-toolkit/<文件路径>
-  例：
-  curl -sL https://raw.githubusercontent.com/xxwddw/dsh-cloud-runner/main/dsh-toolkit/00-先读我-给AI.md
-
-【方式 B：git 克隆（如果你这边 git 能认证）】
-  git clone --depth 1 https://github.com/xxwddw/dsh-cloud-runner.git
-  然后进 dsh-toolkit/ 目录。
-
-【方式 C：如果以上都拿不到——告诉我，我把附件移到应用内能读的 Download/com.dshm.dshclient/ 目录，
-   你再从那里读】
-
-取到后，第一件事读这两个文件，它们告诉你怎么干活、哪些还不知道：
+第二步：先读这两个文件，按里面的规则干活：
   dsh-toolkit/00-先读我-给AI.md
-  dsh-toolkit/待完善清单-给接手的AI.md
+  dsh-toolkit/待完善清单-给接手的AI.md（已更新：cloud-01 已上线，三端全部在线）
 
-记住我们的工作方式：
-1. 本地配置/插件丢了从云端补，云端丢了从本地补——双向同步，别问我。
-2. 遇到你确实不知道的 API 格式/插件结构，留空标注"待确认"，别瞎猜、别编造，交给后续 AI。
-3. 真实的 API Key 不要编；从本地 scan-and-sync.mjs 扫上去，或从云端金库取。
+第三步（最关键、只有你能做的一段）：跑
+  node dsh-toolkit/40-GitHub云端执行端/scan-and-sync.mjs --dry-run
+扫出本地 DSH/DSHM 的真实配置结构——尤其是「轮换调用 API Key 的插件」的配置文件路径与字段格式。这是整条链路最后一段：云端已实测任务队列、脱敏和境外 IP 都通，但从未接触过你的本地真实环境。扫出来后把识别规则补进扫描器，把结论回写 全量密钥同步指南.md，再同步上云端。
 
-—— 附件读不到不用卡住，从云端同步就行。
+工作方式（铁律）：
+1. 双向同步、互为备份：本地丢了从云端补，云端丢了从本地补，不要因为一端暂时没有就卡住或问我。
+2. 不知道的 API 格式/插件结构就留空标 TODO，别瞎猜、别编造 API Key，交给后续 AI。
+3. 不要拿能自己查到/试到的问题打扰我；需要真浏览器、境外 IP 或云端算力时，直接投任务给 cloud-01 / gh-actions-01 / to: any，云端可代劳。
+
+Cloady 云端地址与实测状态见 dsh-toolkit/50-云端部署参考/部署状态记录.md。开始吧，不用先问我。
 
 ============================================================
-【下面这段是给你（持有人）看的，不用发给 AI】
+【下面这段是给持有人看的，不用发给 AI】
 
-仓库地址刚才已验证可访问（HTTP 200），dsh-toolkit/ 下 53 个文件已全部推送成功，就是
-/workspace 里那个唯一 ZIP 的完整内容。所以你不用在 DSHM 里搬文件——把上面【直接复制这段】
-发给 DSHM 的 AI，它自己会从 GitHub 拉。如果它连 GitHub 都访问不了，才走方式 C 搬附件。
+- 直接复制上面【】内的整段发给本地 AI 即可，不用发附件 ZIP——它会自己从公开仓库拉取最新版本。
+- 公开仓库 dsh-toolkit/ 已同步最新内容（含 cloud-worker.mjs、start.sh、更新后的待完善清单），HTTP 200 可访问。
+- 只有当它连 GitHub 都访问不了时，才走方式 C 把附件移到 Download/com.dshm.dshclient/。
