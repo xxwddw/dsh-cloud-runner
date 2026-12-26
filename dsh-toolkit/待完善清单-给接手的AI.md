@@ -79,20 +79,15 @@
 
 ## 二、我不知道、需要你继续查证完善的（重点）
 
-### ❓ 1. 本地 DSH/DSHM 的真实配置结构 —— 最高优先级
-这是整个链路最后一段，我**从未接触过持有人的本地 DSH 实际环境**，全是按推测写的：
+### ✅ 1 & 2. 本地轮换插件真实形态（2026-12-26 本地实测已查明）
+「轮换调用 API Key 的插件」= **`dsh-agnes-rotator`**（`node_modules/dsh-agnes-rotator/`）：
+- `index-v3.js` 行 14-18：`const KEYS = [ 3 把 sk-… Agnes key ]`（硬编码池）；行 13：`const REF = 'AGNES_ROT_KEY'`
+- 行 154-160：每次 `llm/stream` 前 `ctx.credentials.set(REF, 下一把)` 轮换，429 冷却 2 分钟
+- `cordis.patch.yml` 行 934+：`agnes/agnes2/agnes3` 三个 provider 的 `apiKeyEnv` 全指向 `AGNES_ROT_KEY`
 
-- 本地 DSH 到底是哪个版本？`@deepseek-ai/dsh` 的什么版本？装在鸿蒙 DSHM 还是别的？
-- 它的 API Key 配置**真实存在哪里**？Web UI 设置后写进哪个文件？sqlite？某个 `config.json`？还是只在内存/环境变量？
-- 配置里除了 `api_key`，还有哪些字段（base_url、model、多个 provider 的切换）？
-- **插件轮换池具体长什么样**：持有人说"专门写了插件让他们轮换调用的 api key"——这个插件的配置文件路径、字段格式我完全没见过。
+`scan-and-sync.mjs` 已补强 `scanJsConstArray()` 识别该格式，沙箱假密钥样例实测扫出 `KEYS_POOL [pool×3] ← js:index-v3.js` 且无误报。详见 `40-GitHub云端执行端/识别规则补强-本地实测.md`。
 
-**你要做的**：等本地 DSH 在线时，用 `scan-and-sync.mjs --dry-run` 实测扫描报告，看能否扫全；如果漏，分析它真实的配置格式，扩充扫描器的识别规则（在 `scan-and-sync.mjs` 里加针对该格式的解析），再 `--dir=` 补目录。把结论回写进 `全量密钥同步指南.md`。
-
-### ❓ 2. 插件的真实形态
-持有人提到过"插件"，但我在工作区只见过**我们自己写的** bridge 插件（`dsh-plugin/`，ESM `index.mjs` + `package.json` + `cordis.patch.yml`）。
-持有人说的"轮换 API Key 的插件"**是不是同一个插件体系？是不是第三方插件？配置在哪？** 未知。
-**你要做的**：拿到那个插件的实际文件/配置样例，确认它如何存 key，让扫描器能识别。
+**仅剩最后一步（真机才能做）**：本地 guest 沙箱 I/O 卡死时重启 DSHM 应用，跑 `node scan-and-sync.mjs --dry-run --dir=<...>/node_modules/dsh-agnes-rotator` 确认真实池被扫出 → 回写 `全量密钥同步指南.md` → 带 PAT 正式同步到 `xxwddw/ttt/hub/secrets.json`。绝不编造 key 值。
 
 ### ❓ 3. 本地 DSH 与 GitHub 信箱的真实连通性
 三端架构是设计出来的，但我**没有在持有人的本地 DSH 上实际跑过** worker / 插件。
