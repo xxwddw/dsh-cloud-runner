@@ -2,7 +2,7 @@
 /**
  * 本地 DSH 全量密钥扫描同步器 —— 零依赖、全自动、零手动输入
  * ============================================================
- *  loco 本地 DSH 身上本来就配着各种 API Key（普通 DeepSeek、插件轮换池、
+ *  本地 DSH 身上本来就配着各种 API Key（普通 DeepSeek、插件轮换池、
  *  第三方 provider 的 key）。这个脚本把【本地所有配置来源】扫一遍，把所有
  *  疑似密钥自动识别、归类，一次性打包写进【私有仓库】xxwddw/ttt 的金库。
  *
@@ -10,15 +10,19 @@
  *
  * 扫描来源（全部自动，无需配置）：
  *   1. 进程环境变量：键名含 KEY/TOKEN/SECRET/PASSWORD/API 且值像密钥
- *   2. .env 文件：当前目录、上级目录、~/.env、~/.config 下常见位置
+ *   2. .env 文件：当前目录、~/.env、~/.config 下常见位置
  *   3. 常见 DSH/CLI 配置：~/.deepseek, ~/.dsh, ~/.config/dsh, ~/.claude 等目录里的
  *      *.json / *.yaml / *.yml / *.toml / *.env / config.* / settings.*
- *   4. 命令行 --dir=路径 可追加自定义配置目录（插件配置放哪就指哪）
+ *   4. 插件 JS/ESM 源码（.js/.mjs/.cjs）：const NAME = [ 'sk-…', … ] 硬编码的
+ *      密钥池（如 dsh-agnes-rotator 的 BUILTIN_KEYS，运行时
+ *      ctx.credentials.set(REF, keys[idx]) 轮换）
+ *   5. 命令行 --dir=路径 可追加自定义配置目录（插件配置放哪就指哪）
  *
  * 识别规则（宁可多收，不可漏）：
  *   - 值匹配 sk-/sk-ant-/ghp_/xox/AIza 等已知密钥前缀 → 直接收
  *   - 键名含 KEY/TOKEN/SECRET/PASSWORD 且值长度>=8 且非纯数字 → 收
  *   - 数组 / 逗号分隔的一串密钥 → 作为"轮换池"整体收
+ *   - JS 常量数组 const NAME = [ … ] 里 ≥2 项且 ≥60% 像密钥 → 作为池收
  *
  * 隐私：只在本地内存处理 → 经 GitHub API 写进私有仓库；输出【只显示键名+指纹，
  *       绝不显示完整密钥值】。
@@ -35,7 +39,6 @@ import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve, basename } from 'node:path';
 import { createHash } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
 
 const TOKEN = process.env.GITHUB_TOKEN || '';
 const REPO = process.env.GH_REPO || 'xxwddw/ttt';
@@ -87,6 +90,31 @@ function addSecret(name, value, source, kind = 'single') {
   if (!looksLikeSecret(value)) return;
   const fp = createHash('sha256').update(value.trim()).digest('hex');
   if (!found.has(fp)) found.set(fp, { name, value: value.trim(), source, kind });
+}
+
+// 识别 JS/ESM 源码里硬编码的密钥池：const NAME = [ 'sk-…', 'sk-…', … ];
+// dsh-agnes-rotator 等"轮换插件"把密钥写进插件源码的常量数组（如 index-v3.js 的
+// BUILTIN_KEYS），运行时 ctx.credentials.set(REF, keys[idx]) 轮换。原扫描器只认
+// dotenv / 裸字符串，抓不到这种"一组一池"的结构。本函数补上。
+function scanJsConstArray(text, source) {
+  // 匹配 const / let / var NAME = [ 'val1', 'val2', … ]; 允许多行
+  const re = /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*\[\s*([\s\S]*?)\s*\]\s*;/g;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    const name = m[1];
+    const body = m[2];
+    const strs = [];
+    const strRe = /["']([^"']+)["']/g;
+    let s;
+    while ((s = strRe.exec(body)) !== null) strs.push(s[1].trim());
+    const secretStrs = strs.filter(looksLikeSecret);
+    // 至少 1 把且 ≥2/3 的项是密钥才判为池（排除 const PROVIDERS=['a','b'] 这类普通名表）
+    if (secretStrs.length >= 1 && secretStrs.length >= Math.max(2, Math.ceil(strs.length * 0.6))
+        && !/^(PROVIDERS|ROUTES|MODELS|ENDPOINTS|REGIONS)$/i.test(name)) {
+      const poolName = /_POOL$/i.test(name) ? name : name + '_POOL';
+      addSecret(poolName, secretStrs, `js:${source}`, 'pool');
+    }
+  }
 }
 
 // 递归解析对象：把所有键名像密钥的、值像密钥的都挖出来
@@ -153,6 +181,10 @@ function scanFile(path) {
     if (parsed) scanObject(parsed, src);
     else if (/\.(ya?ml|toml|ini|conf|env|properties)$/i.test(path) || /^\.env/.test(basename(path))) {
       scanDotEnv(text, src);
+    } else if (/\.m?js$|\.cjs$/i.test(path)) {
+      // JS/ESM 插件源码：扫 const NAME = [ … ] 形式的硬编码密钥池 + 兼容 dotenv 行
+      scanJsConstArray(text, src);
+      scanDotEnv(text, src);
     } else {
       // 通用文本：既试 key=value，也试裸密钥
       scanDotEnv(text, src);
@@ -164,18 +196,18 @@ function scanFile(path) {
 // 扫描一个目录里可能的配置文件（浅层，避免太慢）
 function scanDir(dir, maxDepth = 3) {
   if (!dir || !existsSync(dir)) return;
-  const skip = new Set(['node_modules', '.git', 'dist', 'build', 'cache', 'logs']);
+  const skip = new Set(['.git', 'dist', 'build', 'cache', 'logs']);
   function walk(d, depth) {
     if (depth > maxDepth) return;
     let entries;
     try { entries = readdirSync(d); } catch { return; }
     for (const e of entries) {
-      if (skip.has(e) || e.startsWith('.')) continue; // 隐藏目录跳过，但 .env 文件本身在下面单独处理
+      if (skip.has(e)) continue;
       const p = join(d, e);
       try {
         const st = statSync(p);
         if (st.isDirectory()) walk(p, depth + 1);
-        else if (/\.(json|ya?ml|toml|env|ini|conf|properties|config)$/i.test(e)) scanFile(p);
+        else if (/\.(json|ya?ml|toml|env|ini|conf|properties|config|js|mjs|cjs)$/i.test(e)) scanFile(p);
       } catch { /* skip */ }
     }
   }
