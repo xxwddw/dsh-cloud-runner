@@ -67,7 +67,8 @@
 | **Cloady 云端 `cloud-01` 常驻 worker** | ✅ **完成并实测（2026-12-26 17:12）** | Cloady 容器 `/data/dsh/hub/cloud-worker.mjs` 常驻轮询 GitHub 信箱，`setsid` + `start.sh` 自启；`id=3` 旧 pending 任务与 `id=5` 新任务均被 `cloud-01` 约 1 秒领走回传，队列 5/5 done。三端全部在线 |
 | **C 类秒级控制端点组件** | ✅ 组件完成并实测（2026-12-26） | `60-秒级控制端点/`，零依赖常驻服务 + Node/Python 双客户端，实测 401 鉴权、脱敏、秒级（2~5ms）回传；待部署到常驻公网节点（地址留空 TODO） |
 | **真机 dry-run 扫出轮换密钥池** | ✅ **完成并实测（2026-12-27）** | I/O 恢复后重跑成功：`BUILTIN_KEYS_POOL [pool×4] ← js:index-v3.js`（目标池）、`DEFAULT_API_KEYS_POOL [pool×3]`、`DEFAULT_KEYS_POOL [pool×6]` 均被扫出；`scan-and-sync.mjs` 补强版已上云（commit `5491df0b`），`全量密钥同步指南.md` 回写「本地实测」节并上云（commit `b8c7d601`） |
-| 工具包 ZIP | ✅ 完整 | 解压校验通过，约 161KB |
+| **`dsh-cloud-delegate` 关机接管插件** | ✅ **修复 + 端到端实测（2026-12-27）** | `30-DSH插件/cloud-delegate/`，注册 `cloud_push / cloud_result / cloud_list / cloud_fail` 4 工具。修复原版 5 处硬伤：Promise executor 内 `await` 语法错、Contents API base64 未解码、写操作缺 sha、路径整段 encodeURIComponent、seq 未推进。以宿主 `credentials.get('GITHUB_TOKEN')` 取 PAT（不硬编码）；实测 `cloud_list` 读 6 条、`cloud_push` 投 `id=7`、`cloud-01` 领走回传 `DELEGATE_PLUGIN_OK`、`cloud_result` 读到结果。待本地用宿主正规安装器装并把 PAT 存入宿主 credentials 的 `GITHUB_TOKEN` |
+| 工具包 ZIP | ✅ 完整 | 解压校验通过，约 168KB |
 
 **当前 token 状态**（实测，2026-12-07）：
 - 历史 token #1：`401 Bad credentials`，已失效。
