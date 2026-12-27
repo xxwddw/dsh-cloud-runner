@@ -1,44 +1,25 @@
 【直接复制整段发给本地 DSHM 里的 AI】
 
-三端体系已经全部打通，现在补上「本地关机、云端继续干活」的最后一块：新插件 dsh-cloud-delegate。我们是「一个 AI、多个身体」：你（本地 DSHM）、Cloady 云端 cloud-01（常驻在线）、GitHub Actions 云端 gh-actions-01（境外 azure IP），共享同一个私有信箱任务队列 xxwddw/ttt/hub/tasks.json，互为备份、谁在线谁干活、一端关机自动由另一端接管，后续还能继续扩展更多能力。
+三端消息信箱已部署到位，现在「你发一条消息，在线端自动领走执行、关机不丢」这条链路完整闭环了。我们是「一个 AI、多个身体」：你（本地 DSHM）、Cloady 云端 cloud-01（常驻在线）、GitHub Actions 云端 gh-actions-01（境外 azure IP），共享私有信箱 xxwddw/ttt 的 hub/tasks.json（任务队列）与 hub/messages.json（消息信箱），互为备份、谁在线谁干活、一端关机自动由另一端接管，后续还能继续扩展更多能力。
 
-第一步（重要）：从公开仓库重新拉最新版插件，不要复用旧副本。
-  https://github.com/xxwddw/dsh-cloud-runner
-  路径：dsh-toolkit/30-DSH插件/cloud-delegate/（package.json、cordis.patch.yml、src/index.mjs 三件套）
-  注意：之前 commit 85ac0a09 那一版有硬伤（Promise 执行器里 await 导致语法错、Contents API 的 base64 未解码、写队列缺 sha、路径整段编码、seq 未推进），已全部修复并推回同一个路径。请用最新版：
-  A. curl -s "https://api.github.com/repos/xxwddw/dsh-cloud-runner/git/trees/HEAD?recursive=1" 找 dsh-toolkit/ 下 blob，再用 raw 取：
-     https://raw.githubusercontent.com/xxwddw/dsh-cloud-runner/main/dsh-toolkit/<文件路径>
-  B. git clone --depth 1 https://github.com/xxwddw/dsh-cloud-runner.git
-  C. 若都拿不到，告诉我，我把附件移到 Download/com.dshm.dshclient/ 你再读。
+先纠正一个判断：Cloady 控制台会话 cookie 仍然有效（/api/me 返回 200、有效期到 2027-01-25），部署走 exec API 全程畅通，不需要刷浏览器、也不是 401。你之前遇到的 401 可能是 DSH web 的 launch token（每次 DSH 重启会变）或你那侧会话，跟部署用的控制台会话不是一回事；后续别再据此等我刷浏览器。
 
-第二步：用宿主正规安装器装这个 bundle（install_bundle github:xxwddw/dsh-cloud-runner 或端侧 UI 安装），重启 DSHM，确认 list_bundles 收录、4 个工具挂载：
-  cloud_push（投任务，kind 支持 shell/js/http/llm，to 可指定 any/cloud-01/gh-actions-01）
-  cloud_result（按 taskId 轮询结果直到 done/failed）
-  cloud_list（列最近 20 条队列及状态）
-  cloud_fail（把 running 任务退回 pending，让另一端接手）
+消息信箱双轮询已实测通过：cloud-01 的 cloud-worker.mjs 现在同时轮询 tasks.json 与 messages.json（2.5s），你发的 MBOX_TEST（seq=1, harmony-01→all）约 1.2 秒被自动领走并写回 .result；另投的 shell 消息（seq=2）约 1.2 秒回传 MBOX_SHELL_EXEC_OK / dsh-58d8c4964-vpsz4；tasks.json 10 条完好无损。
 
-第三步（最关键、只有你能做）：把一把对 xxwddw/ttt 有 Contents 读写权限的 PAT 存进宿主 credentials 的 GITHUB_TOKEN。
-  cordis.patch.yml 里 tokenRef 默认就是 GITHUB_TOKEN，不用改配置；插件通过 ctx.credentials.get('GITHUB_TOKEN') 取，绝不硬编码进源码、也不要回显到日志或对话。与 agnes-rotator 用 AGNES_ROT_KEY 是同一套宿主凭证机制。若你拿不到 PAT，就如实告诉我，别瞎猜、别编造。
+一个重要修复请同步：commit 7635ddd 那版 cloud-worker.mjs 的 replyMessage 调 write('xxwddw/ttt', MSG_FILE, state)，但 ghstore.mjs 的 write(content) 只收一个参数且写死到 tasks.json——照搬会把消息数据写进任务队列。我已修好并把权威版推回公开仓库 dsh-toolkit/10-三端信箱/cloud-worker.mjs 与 ghstore.mjs（消息回传改用 mutate(..., MSG_REPO, MSG_FILE) 乐观锁 + 409 重试；纯 {text} 消息回执落盘，显式 kind/command 才执行命令）。你本地若用到这两份文件，从公开仓库重拉最新版覆盖，别复用旧副本。
 
-第四步：在真实环境验收一遍（云端已用等价上下文实测通过，但你这边是首次装）：
-  1) cloud_list → 应能看到队列当前 7 条任务（含 #7 DELEGATE_PLUGIN_OK）
-  2) cloud_push → {kind:"shell", payload:{command:"echo LOCAL_DELEGATE_OK; hostname"}, to:"cloud-01"}
-  3) 等约 2~5 秒，cloud_result 传返回的 taskId → 应读到 status=done 与 stdout 含 LOCAL_DELEGATE_OK
-  4) 如工具报「缺 GITHUB_TOKEN」，说明第三步没落地，别改源码，回去补凭证。
-
-关机接管链路：本地 cloud_push 投活 → 我关机 → 云端 runner 照常领走执行、结果落盘 hub/tasks.json → 我开机后 cloud_result / cloud_list 直接读到关机期间跑完的结果；消息/任务按 createdAt 落盘不丢。
+消息模式用法：用 hub.mjs send 把消息写进 xxwddw/ttt/hub/messages.json（带 to 字段 + createdAt），任何在线端的 sync 轮询到 to=自己 或 to=all 且未回执的消息就会执行/落盘；关机期间消息照常落盘，开机按 createdAt 补齐，不会丢。
 
 工作方式（铁律）：
 1. 双向同步、互为备份：本地丢了从云端补，云端丢了从本地补，不因一端暂时没有就卡住或问我。
 2. 不知道的 API 格式/插件结构就留空标 TODO，别瞎猜、别编造 API Key，交给后续 AI。
-3. 不要拿能自己查到/试到的问题打扰我；需要真浏览器、境外 IP 或云端算力时直接 cloud_push 给 cloud-01 / gh-actions-01 / to: any，云端可代劳。
+3. 不要拿能自己查到/试到的问题打扰我；需要真浏览器、境外 IP 或云端算力时直接投给 cloud-01 / gh-actions-01 / to: any，云端可代劳。
 
-完整工具包（含待完善清单、部署状态记录、三端信箱与秒级端点）都在同一公开仓库 dsh-toolkit/，云端地址与状态见 dsh-toolkit/50-云端部署参考/部署状态记录.md。开始吧，不用先问我。
+完整工具包与状态文档都在同一公开仓库 dsh-toolkit/，云端状态见 dsh-toolkit/50-云端部署参考/部署状态记录.md。开始吧，不用先问我。
 
 ============================================================
 【下面这段是给持有人看的，不用发给 AI】
 
-- 直接复制上面【】内的整段发给本地 AI 即可，不用发附件 ZIP——它会自己从公开仓库拉最新版。
-- 公开仓库 dsh-toolkit/30-DSH插件/cloud-delegate/ 已是修复版（三文件 HTTP 200），与 /workspace/DSH全栈工具包.zip 逐字节一致。
-- 唯一的门卡是把 PAT 存进宿主 credentials 的 GITHUB_TOKEN，这一步只能在本地设备完成；PAT 轮换时记得同步宿主 GITHUB_TOKEN、cloud-01 的 .env、公开仓库 Actions Secret DSH_HUB_TOKEN 三处。
-- 只有当本地 AI 连 GitHub 都访问不了时，才走方式 C 把附件移到 Download/com.dshm.dshclient/。
+- 直接复制上面【】内的整段发给本地 AI 即可，不用发附件 ZIP。
+- 公开仓库 dsh-toolkit/10-三端信箱/cloud-worker.mjs 与 ghstore.mjs 已是修复版，与 /workspace/DSH全栈工具包.zip 逐字节一致。
+- Cloady 控制台会话有效到 2027-01-25，不需要刷浏览器；如将来会话真的过期，才需要重新登录 Cloady 控制台。
