@@ -26,6 +26,7 @@ const TASK_EMPTY = { seq: 0, tasks: [] };
 const MSG_EMPTY = { seq: 0, messages: [], offsets: {} };
 
 // 支持两个文件分别指定（默认都读 GH_FILE 的 tasks / messages）
+const MSG_REPO = process.env.GH_MSG_REPO || process.env.GH_REPO || 'xxwddw/ttt';
 const TASK_FILE = process.env.GH_TASK_FILE || 'hub/tasks.json';
 const MSG_FILE = process.env.GH_MSG_FILE || 'hub/messages.json';
 
@@ -110,7 +111,7 @@ async function executePayload(p) {
 // 领未处理消息：读 messages.json，找 to=cloud-01 或 to=all 且未回传的
 async function claimMessages() {
   // 直接读 messages.json（不走 mutate，避免和任务队列抢同一把锁）
-  const r = await read('xxwddw/ttt', MSG_FILE);
+  const r = await read(MSG_REPO, MSG_FILE);
   if (!r.ok && r.status !== 404) return { ok: false, error: r.error, status: r.status };
   const state = (r.ok && r.content && Array.isArray(r.content.messages)) ? r.content : MSG_EMPTY;
   const msgs = (state.messages || [])
@@ -119,28 +120,29 @@ async function claimMessages() {
   return { ok: true, messages: msgs, state, sha: r.sha || null };
 }
 
-// 回传结果到 messages.json（只改该消息的 .result，保留其他字段）
+// 回传结果到 messages.json（用 mutate 乐观锁 + 409 重试，只改该消息 .result，不碰 tasks.json）
 async function replyMessage(msg, result) {
-  const r = await read('xxwddw/ttt', MSG_FILE);
-  const state = (r.ok && r.content && Array.isArray(r.content.messages)) ? r.content : MSG_EMPTY;
-  const target = (state.messages || []).find((m) => m.seq === msg.seq);
-  if (target) {
+  return await mutate((state) => {
+    const target = (state.messages || []).find((m) => m.seq === msg.seq);
+    if (!target) return null;
     target.result = result;
     target.resultAt = Date.now();
     target.resultBy = WORKER;
-  }
-  const w = await write('xxwddw/ttt', MSG_FILE, state);
-  return w.ok ? { ok: true } : { ok: false, error: w.error };
+    return state;
+  }, 8, MSG_EMPTY, MSG_REPO, MSG_FILE);
 }
 
 // 处理一条消息：解析 payload → 执行 → 回传
+// 显式 kind / command / cmd → 按任务分派执行；纯 { text } 自然语言消息 → 回执落盘，不误当 shell
 async function handleMessage(m) {
   const p = m.payload || {};
-  // payload.text 兜底当 shell 命令；payload.kind 显式分派
-  const payloadToExec = p.kind ? p : { kind: 'shell', command: p.text || p.command || String(p.text || '') };
+  const isCommand = Boolean(p.kind || p.command || p.cmd || p.code);
   try {
-    const result = await executePayload(payloadToExec);
-    await replyMessage(m, result);
+    const result = isCommand
+      ? await executePayload(p)
+      : { ok: true, received: String(p.text ?? p), by: WORKER };
+    const w = await replyMessage(m, result);
+    if (!w.ok) { log('msg reply fail', m.seq, redact(w.error || w.status)); return; }
     log('msg done', m.seq, JSON.stringify(result).slice(0, 300));
   } catch (e) {
     await replyMessage(m, { ok: false, error: redact(e.message || String(e)).slice(0, 300) });
