@@ -10,5 +10,5 @@
         repo: xxwddw/ttt
         file: hub/tasks.json
         tokenRef: GITHUB_TOKEN
-        waitMs: 300000
+        waitMs: 5000
         maxWaitMs: 1200000
