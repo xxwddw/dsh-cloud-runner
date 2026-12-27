@@ -178,7 +178,7 @@ export function apply(ctx, config = {}) {
     description: '把一个任务投进云端任务队列（xxwddw/ttt/hub/tasks.json），云端 runner（gh-actions-01/cloud-01）会领走执行。kind 可为 shell/js/http/llm。本地关机也能让云端继续干活。',
     parameters: {
       kind: { type: 'string', description: '任务类型：shell / js / http / llm，默认 shell' },
-      payload: { type: 'object', description: '任务负载，如 {command:"uname -a"}' },
+      payload: { type: 'object', description: '任务负载，如 {command:"uname -a"}', additionalProperties: true },
       to: { type: 'string', description: '定向：any / gh-actions-01 / cloud-01，默认 any' },
     },
     output: textOut,
