@@ -16,7 +16,13 @@ try {
 export const name = 'cloud-delegate';
 export const inject = ['credentials', 'logger'];
 
+import https from 'node:https';
+
 const API_HOST = 'api.github.com';
+// GitHub Contents API 路径：只对每段编码，保留 "/"（与 ghstore.mjs / push-repo.mjs 一致）
+function contentsPath(repo, file) {
+  return `/repos/${repo}/contents/${file.split('/').map(encodeURIComponent).join('/')}`;
+}
 
 // 异步解析 github.com 的 IP（本沙箱 getent 可能不存在，用 node:dns 兜底）
 async function resolveIp() {
@@ -34,7 +40,7 @@ export function apply(ctx, config = {}) {
   const repo = config.repo || process.env.GH_REPO || 'xxwddw/ttt';
   const file = config.file || process.env.GH_FILE || 'hub/tasks.json';
   const tokenRef = config.tokenRef || 'GITHUB_TOKEN';
-  const waitMs = Number(config.waitMs) || 300000;
+  const waitMs = Number(config.waitMs) || 5000;
   const maxWaitMs = Number(config.maxWaitMs) || 1200000;
 
   async function getToken() {
@@ -42,11 +48,22 @@ export function apply(ctx, config = {}) {
     return (typeof v === 'string' ? v : '').trim();
   }
 
-  async function apiCall(method, path, body, token) {
+  async function apiCall(method, path, body, token, tries = 3) {
+    let lastErr;
+    for (let i = 0; i < tries; i++) {
+      try { return await apiCallOnce(method, path, body, token); }
+      catch (e) {
+        lastErr = e;
+        if (i + 1 < tries) await new Promise((r) => setTimeout(r, 300 * (i + 1)));
+      }
+    }
+    throw lastErr;
+  }
+
+  async function apiCallOnce(method, path, body, token) {
     const IP = await resolveIp();
     const payload = body ? JSON.stringify(body) : null;
     return await new Promise((resolve, reject) => {
-      const https = await import('node:https');
       const opts = {
         hostname: IP || API_HOST, port: 443, path, method,
         servername: API_HOST,
@@ -71,16 +88,24 @@ export function apply(ctx, config = {}) {
     });
   }
 
-  // 读 tasks.json → 解析
+  // 读 tasks.json → 解析（同时返回 sha，供写操作乐观锁使用）
   async function readTasks(token) {
-    const r = await apiCall('GET', `/repos/${repo}/contents/${encodeURIComponent(file)}`, null, token);
-    if (r.status === 404) return { ok: true, tasks: [], nextId: 1 };
+    const r = await apiCall('GET', contentsPath(repo, file), null, token);
+    if (r.status === 404) return { ok: true, tasks: [], nextId: 1, sha: null, raw: null };
     if (r.status !== 200) return { ok: false, status: r.status, error: r.data };
-    let parsed; try { parsed = JSON.parse(r.data); } catch { return { ok: true, tasks: [], nextId: 1 }; }
-    // 兼容 {tasks:[], nextId} 或 裸数组
+    let meta; try { meta = JSON.parse(r.data); } catch { return { ok: false, status: r.status, error: '响应不是合法 JSON' }; }
+    // GitHub Contents API 返回 {content:"<base64>", sha:"..."}，须先解出真实文件内容
+    let parsed;
+    try {
+      parsed = typeof meta.content === 'string'
+        ? JSON.parse(Buffer.from(meta.content.replace(/\s+/g, ''), 'base64').toString('utf8'))
+        : meta;
+    } catch { return { ok: false, status: r.status, error: '文件内容不是合法 JSON' }; }
+    // 兼容 {seq, tasks}（taskhub 原生格式）、{tasks, nextId} 或裸数组
     const tasks = Array.isArray(parsed) ? parsed : (parsed.tasks || []);
-    const nextId = parsed.nextId || (tasks.length ? Math.max(...tasks.map((t) => t.id || 0)) + 1 : 1);
-    return { ok: true, tasks, nextId, raw: parsed };
+    const nextId = parsed.nextId
+      || (typeof parsed.seq === 'number' ? parsed.seq + 1 : (tasks.length ? Math.max(...tasks.map((t) => t.id || 0)) + 1 : 1));
+    return { ok: true, tasks, nextId, sha: meta.sha || parsed.sha || null, raw: parsed };
   }
 
   // 写 tasks.json（带乐观锁 sha）
@@ -90,13 +115,13 @@ export function apply(ctx, config = {}) {
       content: Buffer.from(JSON.stringify(next)).toString('base64'),
       ...(sha ? { sha } : {}),
     };
-    const r = await apiCall('PUT', `/repos/${repo}/contents/${encodeURIComponent(file)}`, body, token);
+    const r = await apiCall('PUT', contentsPath(repo, file), body, token);
     if (r.status === 200 || r.status === 201) return { ok: true };
     return { ok: false, status: r.status, error: r.data };
   }
 
   // 原子 push：read → 追加任务 → write（409 冲突重试）
-  async function atomicPush(payload, to, from, token, rounds = 8) {
+  async function atomicPush(payload, to, from, token, kindHint, rounds = 8) {
     for (let i = 0; i < rounds; i++) {
       const cur = await readTasks(token);
       if (!cur.ok && cur.status !== 404) return cur;
@@ -104,7 +129,7 @@ export function apply(ctx, config = {}) {
       const nextId = cur.nextId;
       const task = {
         id: nextId,
-        kind: payload.kind || 'shell',
+        kind: kindHint || payload.kind || 'shell',
         payload: payload,
         to: to || 'any',
         from: from || 'cloud-delegate-local',
@@ -116,7 +141,8 @@ export function apply(ctx, config = {}) {
       };
       let next;
       if (Array.isArray(cur.raw)) next = [...cur.raw, task];
-      else next = { ...cur.raw, tasks: [...tasks, task], nextId: nextId + 1 };
+      else next = { ...(cur.raw || {}), tasks: [...tasks, task], nextId: nextId + 1 };
+      if (typeof next.seq === 'number') next.seq = Math.max(next.seq, task.id); // 与 taskhub.mjs 的 ++seq 保持一致
       const w = await writeTasks(next, cur.sha || null, token);
       if (w.ok) return { ok: true, id: task.id, task };
       if (w.status === 409) { await new Promise((res) => setTimeout(res, 400 * (i + 1))); continue; }
@@ -132,7 +158,7 @@ export function apply(ctx, config = {}) {
       const cur = await readTasks(token);
       if (cur.ok) {
         const t = (Array.isArray(cur.raw) ? cur.raw : (cur.raw?.tasks || [])).find((x) => x.id === taskId);
-        if (t && (t.status === 'done' || t.status === 'failed' || t.status === 'running')) {
+        if (t && (t.status === 'done' || t.status === 'failed')) {
           return { ok: true, task: t, done: t.status === 'done', failed: t.status === 'failed' };
         }
       }
@@ -158,7 +184,7 @@ export function apply(ctx, config = {}) {
     async execute(args) {
       const token = await getToken();
       if (!token) return '[cloud-delegate] 缺 GITHUB_TOKEN（宿主 credentials 未配置）。请先到 设置→插件 配 tokenRef=GITHUB_TOKEN 的 PAT。';
-      const r = await atomicPush(args.payload || {}, args.to, 'local-dsh', token);
+      const r = await atomicPush(args.payload || {}, args.to, 'local-dsh', token, args.kind);
       if (!r.ok) return `投放失败：HTTP ${r.status} ${r.error || ''}`;
       ctx.logger?.info?.(`[cloud-delegate] 任务 #${r.id} 已投放 kind=${args.kind||'shell'} to=${args.to||'any'}`);
       return `已投放任务 #${r.id}（kind=${args.kind||'shell'}，to=${args.to||'any'}）。云端 runner 会领走执行，用 cloud_result 查结果。`;
@@ -215,6 +241,8 @@ export function apply(ctx, config = {}) {
         const t = tasks.find((x) => x.id === args.taskId);
         if (!t) return `任务 #${args.taskId} 不存在`;
         t.status = 'pending';
+        t.claimedBy = null;
+        t.claimedAt = null;
         t.failReason = args.reason || 'manual fail';
         t.failedAt = Date.now();
         const next = Array.isArray(cur.raw) ? tasks : { ...cur.raw, tasks };
