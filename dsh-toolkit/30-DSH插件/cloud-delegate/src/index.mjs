@@ -173,14 +173,28 @@ export function apply(ctx, config = {}) {
     render: (_a, v) => [{ type: 'text', text: typeof v === 'string' ? v : JSON.stringify(v, null, 2) }],
   };
 
+  // 各工具的 parameters 在 defineTool 里逐字段构造，避免 object 参数 schema 校验问题
+  function params(spec) {
+    const out = {};
+    for (const [k, v] of Object.entries(spec)) {
+      out[k] = {
+        type: v.type || 'string',
+        ...(v.description ? { description: v.description } : {}),
+        ...(v.type === 'object' ? { additionalProperties: true } : {}),
+        ...(v.required ? { required: true } : {}),
+      };
+    }
+    return out;
+  }
+
   ctx.tools.register(defineTool({
     name: 'cloud_push',
     description: '把一个任务投进云端任务队列（xxwddw/ttt/hub/tasks.json），云端 runner（gh-actions-01/cloud-01）会领走执行。kind 可为 shell/js/http/llm。本地关机也能让云端继续干活。',
-    parameters: {
+    parameters: params({
       kind: { type: 'string', description: '任务类型：shell / js / http / llm，默认 shell' },
-      payload: { type: 'object', description: '任务负载，如 {command:"uname -a"}', additionalProperties: true },
+      payload: { type: 'object', description: '任务负载，如 {command:"uname -a"}' },
       to: { type: 'string', description: '定向：any / gh-actions-01 / cloud-01，默认 any' },
-    },
+    }),
     output: textOut,
     async execute(args) {
       const token = await getToken();
@@ -195,7 +209,7 @@ export function apply(ctx, config = {}) {
   ctx.tools.register(defineTool({
     name: 'cloud_result',
     description: '查询已投放任务的执行结果（轮询云端队列直到 done/failed 或超时）。',
-    parameters: { taskId: { type: 'number', description: '任务 id（cloud_push 返回的）' } },
+    parameters: params({ taskId: { type: 'number', description: '任务 id（cloud_push 返回的）' } },
     output: textOut,
     async execute(args) {
       const token = await getToken();
@@ -211,7 +225,7 @@ export function apply(ctx, config = {}) {
   ctx.tools.register(defineTool({
     name: 'cloud_list',
     description: '列出云端任务队列最近 20 条任务及状态。',
-    parameters: {},
+    parameters: params({},
     output: textOut,
     async execute() {
       const token = await getToken();
@@ -226,10 +240,10 @@ export function apply(ctx, config = {}) {
   ctx.tools.register(defineTool({
     name: 'cloud_fail',
     description: '把一个任务退回 pending（让别的端接手）。用于本机崩溃/关机后把 running 任务退回。',
-    parameters: {
+    parameters: params({
       taskId: { type: 'number', description: '任务 id' },
       reason: { type: 'string', description: '退回原因' },
-    },
+    }),
     output: textOut,
     async execute(args) {
       const token = await getToken();
