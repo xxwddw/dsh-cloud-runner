@@ -46,7 +46,10 @@ export function apply(ctx, config = {}) {
 
   async function getToken() {
     const v = await ctx.credentials.get?.(tokenRef);
-    return (typeof v === 'string' ? v : '').trim();
+    const fromCreds = (typeof v === 'string' ? v : '').trim();
+    if (fromCreds) return fromCreds;
+    // 宿主 credentials 未配置时，兜底读宿主启动环境（launcher 注入的 GITHUB_TOKEN）
+    return (process.env.GITHUB_TOKEN || process.env.DSH_HUB_TOKEN || '').trim();
   }
 
   async function apiCall(method, path, body, token, tries = 3) {
