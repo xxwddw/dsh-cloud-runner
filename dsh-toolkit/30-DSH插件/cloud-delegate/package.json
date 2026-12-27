@@ -1,0 +1,19 @@
+{
+  "name": "dsh-cloud-delegate",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "DSH \u5173\u673a\u63a5\u7ba1\u63d2\u4ef6\uff1a\u628a\u91cd\u6d3b/\u65e0\u72b6\u6001\u6d3b\u6295\u8fdb\u4e91\u7aef\u4efb\u52a1\u961f\u5217\uff0c\u672c\u5730\u5173\u673a\u4e5f\u80fd\u7ee7\u7eed",
+  "main": "src/index.mjs",
+  "files": [
+    "src/index.mjs",
+    "cordis.patch.yml"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "dsh": ">=0.2.0 <0.3.0"
+  }
+}

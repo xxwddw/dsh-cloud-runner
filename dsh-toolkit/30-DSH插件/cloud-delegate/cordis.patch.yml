@@ -1,0 +1,14 @@
+# dsh-cloud-delegate —— 关机接管：投任务给云端 runner，本地关机也干活
+# 依赖宿主 credentials 服务存 GITHUB_TOKEN（PAT 门卡）；不声明 inject 则 Loader 拒活。
+- insert:
+    - id: cloud-delegate
+      name: ./src/index.mjs
+      inject:
+        - credentials
+        - logger
+      config:
+        repo: xxwddw/ttt
+        file: hub/tasks.json
+        tokenRef: GITHUB_TOKEN
+        waitMs: 300000
+        maxWaitMs: 1200000
