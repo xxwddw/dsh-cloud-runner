@@ -5,6 +5,7 @@
       name: ./src/index.mjs
       inject:
         - credentials
+        - tools
       config:
         repo: xxwddw/ttt
         file: hub/tasks.json

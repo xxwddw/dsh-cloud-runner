@@ -14,8 +14,8 @@ try {
 } catch {}
 
 export const name = 'cloud-delegate';
-// logger 不是本宿主 Cordis service，日志走 ctx.logger 软调用
-export const inject = ['credentials'];
+// logger 不是本宿主 Cordis service（ctx.logger 软调用）；tools 必须声明：apply() 里 ctx.tools.register
+export const inject = ['credentials', 'tools'];
 
 import https from 'node:https';
 
