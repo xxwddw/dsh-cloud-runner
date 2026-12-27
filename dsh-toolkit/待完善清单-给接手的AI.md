@@ -66,7 +66,8 @@
 | **DSHM 正式装好浏览器插件** | ✅ 完成（2026-12-26） | 用宿主正规安装器装 `github:xxwddw/dsh-browser-bridge`（根目录即标准 bundle），`list_bundles` 已收录、7 个 `browser_*` 工具挂载；endpoint/token 留空 TODO 待中心节点就绪 |
 | **Cloady 云端 `cloud-01` 常驻 worker** | ✅ **完成并实测（2026-12-26 17:12）** | Cloady 容器 `/data/dsh/hub/cloud-worker.mjs` 常驻轮询 GitHub 信箱，`setsid` + `start.sh` 自启；`id=3` 旧 pending 任务与 `id=5` 新任务均被 `cloud-01` 约 1 秒领走回传，队列 5/5 done。三端全部在线 |
 | **C 类秒级控制端点组件** | ✅ 组件完成并实测（2026-12-26） | `60-秒级控制端点/`，零依赖常驻服务 + Node/Python 双客户端，实测 401 鉴权、脱敏、秒级（2~5ms）回传；待部署到常驻公网节点（地址留空 TODO） |
-| 工具包 ZIP | ✅ 完整 | 解压校验通过，约 148KB |
+| **真机 dry-run 扫出轮换密钥池** | ✅ **完成并实测（2026-12-27）** | I/O 恢复后重跑成功：`BUILTIN_KEYS_POOL [pool×4] ← js:index-v3.js`（目标池）、`DEFAULT_API_KEYS_POOL [pool×3]`、`DEFAULT_KEYS_POOL [pool×6]` 均被扫出；`scan-and-sync.mjs` 补强版已上云（commit `5491df0b`），`全量密钥同步指南.md` 回写「本地实测」节并上云（commit `b8c7d601`） |
+| 工具包 ZIP | ✅ 完整 | 解压校验通过，约 161KB |
 
 **当前 token 状态**（实测，2026-12-07）：
 - 历史 token #1：`401 Bad credentials`，已失效。
@@ -79,15 +80,19 @@
 
 ## 二、我不知道、需要你继续查证完善的（重点）
 
-### ✅ 1 & 2. 本地轮换插件真实形态（2026-12-26 本地实测已查明）
-「轮换调用 API Key 的插件」= **`dsh-agnes-rotator`**（`node_modules/dsh-agnes-rotator/`）：
-- `index-v3.js` 行 14-18：`const KEYS = [ 3 把 sk-… Agnes key ]`（硬编码池）；行 13：`const REF = 'AGNES_ROT_KEY'`
-- 行 154-160：每次 `llm/stream` 前 `ctx.credentials.set(REF, 下一把)` 轮换，429 冷却 2 分钟
+### ✅ 1 & 2. 本地轮换插件真实形态（2026-12-27 真机 dry-run 已查明并验证）
+「轮换调用 API Key 的插件」= **`dsh-agnes-rotator` v2.2.0**（`node_modules/dsh-agnes-rotator/`）：
+- 池变量真名 **`BUILTIN_KEYS`**（`index-v3.js` 行 20-25，4 把 sk-… Agnes key：`…7rfq/7TJR/1EzX/pwm`；上一轮猜的 `KEYS` 是旧版 v2.1）
+- 行 17：`const REF = 'AGNES_ROT_KEY'`；行 194-222：每次 `llm/stream` 前 `ctx.credentials.set(REF, keys[idx])` 轮换，429/5xx 冷却 2 分钟
 - `cordis.patch.yml` 行 934+：`agnes/agnes2/agnes3` 三个 provider 的 `apiKeyEnv` 全指向 `AGNES_ROT_KEY`
+- 支持 `$DSH_HOME/dsh-agnes-rotator/keys.json` 热改池、`state.json` 轮询指针持久化（0600）
 
-`scan-and-sync.mjs` 已补强 `scanJsConstArray()` 识别该格式，沙箱假密钥样例实测扫出 `KEYS_POOL [pool×3] ← js:index-v3.js` 且无误报。详见 `40-GitHub云端执行端/识别规则补强-本地实测.md`。
+`scan-and-sync.mjs` 补强 `scanJsConstArray()` 后真机 dry-run 扫出 `BUILTIN_KEYS_POOL [pool×4] ← js:index-v3.js` ✅。详见 `40-GitHub云端执行端/识别规则补强-本地实测.md` 与 `全量密钥同步指南.md` 的「本地实测」节。
 
-**仅剩最后一步（真机才能做）**：本地 guest 沙箱 I/O 卡死时重启 DSHM 应用，跑 `node scan-and-sync.mjs --dry-run --dir=<...>/node_modules/dsh-agnes-rotator` 确认真实池被扫出 → 回写 `全量密钥同步指南.md` → 带 PAT 正式同步到 `xxwddw/ttt/hub/secrets.json`。绝不编造 key 值。
+**仅剩（需真机、绝不编造）**：
+- `T_POOL ← js:main.4fc5bb07.js`（值是 URL 不像密钥）为误收；是否收紧到「必须含已知前缀才算池」留空 TODO（收紧可能漏无前缀池，不硬改）。
+- `keys.json`/`state.json` 在非配置目录，dry-run 未扫到，下次加 `--dir=` 补。
+- 真实 key 写金库未做：本地在线时 `GITHUB_TOKEN=<PAT> node scan-and-sync.mjs --dir=<rotator目录>`（去掉 `--dry-run`）同步进 `xxwddw/ttt/hub/secrets.json`，云端 `llm` 任务即可 `secretKey: BUILTIN_KEYS_POOL` 轮换调用。
 
 ### ❓ 3. 本地 DSH 与 GitHub 信箱的真实连通性
 三端架构是设计出来的，但我**没有在持有人的本地 DSH 上实际跑过** worker / 插件。
