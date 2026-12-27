@@ -65,6 +65,7 @@
 | **三端端到端打通（里程碑）** | ✅ **完成并实测（2026-12-26）** | 投 `shell uname -a` 任务进 `hub/tasks.json` → `gh-actions-01` 云端 runner 领走执行 → **约 1.2 秒回传** `Linux ... azure ... x86_64 GNU/Linux`；azure runner = 境外出口 IP，「中国 IP 不可用的站点/API 投给云端用境外 IP 跑」链路已通。两端分别投的任务均 done |
 | **DSHM 正式装好浏览器插件** | ✅ 完成（2026-12-26） | 用宿主正规安装器装 `github:xxwddw/dsh-browser-bridge`（根目录即标准 bundle），`list_bundles` 已收录、7 个 `browser_*` 工具挂载；endpoint/token 留空 TODO 待中心节点就绪 |
 | **Cloady 云端 `cloud-01` 常驻 worker** | ✅ **完成并实测（2026-12-26 17:12）** | Cloady 容器 `/data/dsh/hub/cloud-worker.mjs` 常驻轮询 GitHub 信箱，`setsid` + `start.sh` 自启；`id=3` 旧 pending 任务与 `id=5` 新任务均被 `cloud-01` 约 1 秒领走回传，队列 5/5 done。三端全部在线 |
+| **消息信箱双轮询（关机发消息自动执行）** | ✅ **完成并实测（2026-12-27 13:45）** | `cloud-01` 的 `cloud-worker.mjs` 升级为 `tasks.json` + `messages.json` 双轮询（commit `7635ddd` 基础上修复 `write()` 签名错配，改为 `mutate(..., MSG_REPO, MSG_FILE)` 乐观锁回传，不碰 tasks.json；纯 `{text}` 消息回执落盘、显式 `kind/command` 才执行）。实测 `MBOX_TEST`（`seq=1`, `harmony-01→all`）约 1.2 秒被 cloud-01 领走并写回 `.result`，`tasks.json` 10 条完好无损。Cloady 控制台会话 cookie 有效（`/api/me` 200）时可直接走 exec 部署，无需刷新浏览器 |
 | **C 类秒级控制端点组件** | ✅ 组件完成并实测（2026-12-26） | `60-秒级控制端点/`，零依赖常驻服务 + Node/Python 双客户端，实测 401 鉴权、脱敏、秒级（2~5ms）回传；待部署到常驻公网节点（地址留空 TODO） |
 | **真机 dry-run 扫出轮换密钥池** | ✅ **完成并实测（2026-12-27）** | I/O 恢复后重跑成功：`BUILTIN_KEYS_POOL [pool×4] ← js:index-v3.js`（目标池）、`DEFAULT_API_KEYS_POOL [pool×3]`、`DEFAULT_KEYS_POOL [pool×6]` 均被扫出；`scan-and-sync.mjs` 补强版已上云（commit `5491df0b`），`全量密钥同步指南.md` 回写「本地实测」节并上云（commit `b8c7d601`） |
 | **`dsh-cloud-delegate` 关机接管插件** | ✅ **修复 + 端到端实测（2026-12-27）** | `30-DSH插件/cloud-delegate/`，注册 `cloud_push / cloud_result / cloud_list / cloud_fail` 4 工具。累计修复 6 处硬伤：① Promise executor 内 `await` 语法错 ② Contents API base64 未解码 ③ 写操作缺 sha ④ 路径整段 encodeURIComponent ⑤ seq 未推进 ⑥ **宿主侧 `logger` 不是独立 Cordis service，`inject` 只能声明 `['credentials']`，日志走 `ctx.logger?.info?.()` 软调用**（commit `1899c6396c`）。以宿主 `credentials.get('GITHUB_TOKEN')` 取 PAT（不硬编码）；云端实测 `cloud_list` 读 6 条、`cloud_push` 投 `id=7`、`cloud-01` 领走回传 `DELEGATE_PLUGIN_OK`、`cloud_result` 读到结果。本地已 `install_bundle` 登记 `dsh-cloud-delegate@0.1.0`；**待本地重启 DSHM 进程（HMR 有 ESM 缓存）并重启后按 5 步验收**。PAT 须由持有人经 DSHM「设置→插件/凭证」手动存入 `GITHUB_TOKEN`（agent 无 `credentials.set` 通道，未知文件路径不瞎猜） |
@@ -106,7 +107,7 @@
 `https://docker-compose-yml-j4rtyuue-sunny-forest-6.cloady.io` 在线，DSH web 稳定运行 20 天+，会话有效到 2027-01-25（QQ 账号 `abc19950269750@qq.com`）。
 
 **`cloud-01` 已是第三个真正在线的身体**：
-- 容器 `/data/dsh/hub/` 常驻 `cloud-worker.mjs`（轮询 `xxwddw/ttt/hub/tasks.json`，2.5s 间隔，乐观锁 claim/done/fail，PAT 只存 `/data/dsh/hub/.env` 600 权限）。
+- 容器 `/data/dsh/hub/` 常驻 `cloud-worker.mjs`（**双轮询** `xxwddw/ttt/hub/tasks.json` 与 `hub/messages.json`，2.5s 间隔，乐观锁 claim/done/fail + 消息 `.result` 回传，PAT 只存 `/data/dsh/hub/.env` 600 权限）。消息模式：发消息写进 `messages.json`（带 `to` + `createdAt`），在线端自动领走执行并写回 `.result`，关机期间消息落盘、开机按 `createdAt` 补齐。
 - 用 `setsid` 脱离 exec 进程组（PPID=1），并写进 `/data/dsh/start.sh`，容器重启自动拉起 + 崩溃自拉起。
 - 容器可直连 `api.github.com`（HTTP/2 200），`GH_DIRECT=1`，不需要沙箱的 IP 绕过。
 - **端到端实测**：之前一直 pending 的 `id=3`（`to: cloud-01`）被领走并回传 `CLOUDY-PROBE`；新投 `id=5` 约 1.1 秒完成，回传 `CLOUD01_LIVE / dsh-58d8c4964-vpsz4`。队列 5/5 全部 done。
