@@ -69,7 +69,8 @@
 | **C 类秒级控制端点组件** | ✅ 组件完成并实测（2026-12-26） | `60-秒级控制端点/`，零依赖常驻服务 + Node/Python 双客户端，实测 401 鉴权、脱敏、秒级（2~5ms）回传；待部署到常驻公网节点（地址留空 TODO） |
 | **真机 dry-run 扫出轮换密钥池** | ✅ **完成并实测（2026-12-27）** | I/O 恢复后重跑成功：`BUILTIN_KEYS_POOL [pool×4] ← js:index-v3.js`（目标池）、`DEFAULT_API_KEYS_POOL [pool×3]`、`DEFAULT_KEYS_POOL [pool×6]` 均被扫出；`scan-and-sync.mjs` 补强版已上云（commit `5491df0b`），`全量密钥同步指南.md` 回写「本地实测」节并上云（commit `b8c7d601`） |
 | **`dsh-cloud-delegate` 关机接管插件** | ✅ **修复 + 端到端实测（2026-12-27）** | `30-DSH插件/cloud-delegate/`，注册 `cloud_push / cloud_result / cloud_list / cloud_fail` 4 工具。累计修复 6 处硬伤：① Promise executor 内 `await` 语法错 ② Contents API base64 未解码 ③ 写操作缺 sha ④ 路径整段 encodeURIComponent ⑤ seq 未推进 ⑥ **宿主侧 `logger` 不是独立 Cordis service，`inject` 只能声明 `['credentials']`，日志走 `ctx.logger?.info?.()` 软调用**（commit `1899c6396c`）。以宿主 `credentials.get('GITHUB_TOKEN')` 取 PAT（不硬编码）；云端实测 `cloud_list` 读 6 条、`cloud_push` 投 `id=7`、`cloud-01` 领走回传 `DELEGATE_PLUGIN_OK`、`cloud_result` 读到结果。本地已 `install_bundle` 登记 `dsh-cloud-delegate@0.1.0`；**待本地重启 DSHM 进程（HMR 有 ESM 缓存）并重启后按 5 步验收**。PAT 须由持有人经 DSHM「设置→插件/凭证」手动存入 `GITHUB_TOKEN`（agent 无 `credentials.set` 通道，未知文件路径不瞎猜） |
-| 工具包 ZIP | ✅ 完整 | 解压校验通过，约 168KB |
+| **⚠️ Cloady 免费版 CPU 配额耗尽（2026-12-30 现状）** | 🔴 **阻塞中，非代码故障** | `sunny-forest-6` 应用 `status=stopped`/`no_pod`，exec 409；`PATCH status=running` 返回 `402 payment_required`（本月免费 CPU 小时用尽，须等 2027-01-01 或升级付费）。不是 worker 子进程挂了、也不是 token 过期。恢复：配额重置后带 `session-cookies.json` 调 `PATCH .../apps/docker-compose-yml` `{"status":"running","env":"production","region":"use1"}`，`start.sh` 自启段会自动拉起双轮询 worker，落盘的 `seq=14/15` 自动被执行（`seq=13` 已还原会话 `dae3984d`；`seq=14` 脚本 `node --check` 通过）。期间 `gh-actions-01` 仍在线（实测 1.5s 领走 `id=19`），但无 `/data/dsh`、不能代跑还原、也不能绕过 402。详见 `50-云端部署参考/部署状态记录.md` |
+| 工具包 ZIP | ✅ 完整 | 解压校验通过，约 175KB |
 
 **当前 token 状态**（实测，2026-12-07）：
 - 历史 token #1：`401 Bad credentials`，已失效。
