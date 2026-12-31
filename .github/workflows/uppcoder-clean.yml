@@ -104,7 +104,6 @@ jobs:
                   s2=json.loads(state())
                   if s2['tok']:
                       print('TOKEN_OK',rd,len(s2['tok']),flush=True)
-              cdp('(()=>{const f=%s;for(const [n,v] of f){const e=document.querySelector(`input[name="${n}"]`);if(e&&e.value!==v){const s=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set;s.call(e,v);e.dispatchEvent(new Event("input",{bubbles:true}));}}})()' % json.dumps([['first_name','DSH'],['last_name','Cloud'],['username',UNAME],['email',UEMAIL],['password',UPASS],['confirm_password',UPASS]]))
                       r=submit(s2['tok'])
                       if r and r.get('status') in (200,201): raise SystemExit(0)
                       break
