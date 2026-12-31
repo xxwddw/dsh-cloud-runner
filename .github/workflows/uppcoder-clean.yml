@@ -1,0 +1,115 @@
+name: uppcoder-clean
+on:
+  workflow_dispatch:
+    inputs:
+      username:
+        default: dshcloud02
+      email:
+        default: abc19950269750@qq.com
+      password:
+        default: Dsh02-pOLs046l6AIiY7mLoT
+jobs:
+  register:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Prepare display and tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xdotool x11-utils imagemagick
+          Xvfb :99 -screen 0 1440x900x24 -ac +extension XTST >/tmp/xvfb.log 2>&1 &
+          sleep 2
+          mkdir -p /tmp/upp-clean
+          sudo chown -R runner:runner /tmp/upp-clean
+          echo "DISPLAY_READY"
+      - name: Launch clean Chrome as normal user
+        run: |
+          su runner -c "DISPLAY=:99 nohup google-chrome --remote-debugging-port=9223 --remote-allow-origins='*' --user-data-dir=/tmp/upp-clean --no-first-run --no-default-browser-check --window-size=1280,800 --window-position=0,0 'https://portal.uppcoder.com/auth/register' >/tmp/chrome.log 2>&1 &"
+          sleep 12
+          curl -s http://127.0.0.1:9223/json/version | head -c 300
+          echo
+      - name: Grind Turnstile with real X11 input
+        env:
+          UNAME: ${{ inputs.username }}
+          UEMAIL: ${{ inputs.email }}
+          UPASS: ${{ inputs.password }}
+        run: |
+          cat > /tmp/grind.py <<'PY'
+          import os,sys,time,random,json,urllib.request,websocket,subprocess
+          UNAME=os.environ['UNAME']; UEMAIL=os.environ['UEMAIL']; UPASS=os.environ['UPASS']
+          ENV={**os.environ,'DISPLAY':':99'}
+          def xd(*args):
+              return subprocess.run(['xdotool']+list(args),env=ENV,capture_output=True,text=True)
+          def cdp(expr):
+              d=json.load(urllib.request.urlopen('http://127.0.0.1:9223/json/list'))
+              w=[t['webSocketDebuggerUrl'] for t in d if t['type']=='page' and 'uppcoder' in t.get('url','')][0]
+              ws=websocket.create_connection(w,timeout=8,suppress_origin=True)
+              ws.send(json.dumps({'id':1,'method':'Runtime.evaluate','params':{'expression':expr,'returnByValue':True}}))
+              while True:
+                  r=json.loads(ws.recv())
+                  if r.get('id')==1:
+                      ws.close(); return r.get('result',{}).get('result',{}).get('value')
+          def human_click(x,y):
+              sx=x+random.randint(120,240); sy=y+random.randint(60,140)
+              xd('mousemove',str(sx),str(sy))
+              for s in range(1,17):
+                  xx=sx+(x-sx)*s/16+random.uniform(-2,2)
+                  yy=sy+(y-sy)*s/16+random.uniform(-2,2)
+                  xd('mousemove',str(int(xx)),str(int(yy)))
+                  time.sleep(random.uniform(0.012,0.04))
+              xd('mousedown','1'); time.sleep(random.uniform(0.06,0.13)); xd('mouseup','1')
+          def fill():
+              st=cdp('JSON.stringify((()=>{const e=document.querySelector("input[name=first_name]");if(!e)return null;const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})())')
+              if not st: return False
+              p=json.loads(st)
+              human_click(p['x'],p['y'])
+              for txt in ['DSH','Cloud','',UNAME,UEMAIL,UPASS,UPASS]:
+                  if txt: xd('type','--delay','35',txt)
+                  xd('key','Tab'); time.sleep(0.1)
+              return True
+          def state():
+              return cdp('''JSON.stringify((()=>{const e=document.querySelector('.register-turnstile');const r=e?e.getBoundingClientRect():null;return {x:r?r.x:0,y:r?r.y:0,h:r?r.height:0,tok:(document.querySelector('input[name="cf-turnstile-response"]')||{}).value||'',ifr:document.querySelectorAll('iframe').length,terms:[...document.querySelectorAll('input[type=checkbox]')].map(c=>({x:c.getBoundingClientRect().x+c.getBoundingClientRect().width/2,y:c.getBoundingClientRect().y+c.getBoundingClientRect().height/2,ck:c.checked}))};})())''')
+          def submit(tok):
+              txt=cdp('JSON.stringify(document.body.innerText.slice(0,800))')
+              print('SUBMIT_BODY',txt[:400],flush=True)
+              st=json.loads(state())
+              for c in st['terms']:
+                  if 100<c['y']<600 and not c['ck']:
+                      human_click(c['x'],c['y']); time.sleep(0.2)
+              res=cdp('''async (tok) => { const r=await fetch('/api/auth/register_v2',{method:'POST',headers:{'Content-Type':'application/json','X-Turnstile-Token':tok},body:JSON.stringify({account_type:'standard',user:{username:%s,password:%s,email:%s,full_name:'DSH Cloud',accept_terms:true}})}); return {status:r.status,body:await r.text()}; }''' % (json.dumps(UNAME),json.dumps(UPASS),json.dumps(UEMAIL)),)
+              print('UPP_RESULT',res,flush=True)
+              return res
+          print('WAIT_LOAD',flush=True)
+          for i in range(40):
+              try:
+                  if fill(): break
+              except Exception as e: pass
+              time.sleep(3)
+          print('FORM_FILLED',flush=True)
+          for rd in range(80):
+              st=json.loads(state())
+              if st['h']<=0:
+                  xd('key','F5'); time.sleep(12); fill(); continue
+              if st['y']>700 or st['y']<100:
+                  xd('click','5'); xd('click','5'); xd('click','5'); time.sleep(0.3)
+                  st=json.loads(state())
+              tx=st['x']+27+random.uniform(-4,4); ty=st['y']+34+random.uniform(-4,4)
+              human_click(tx,ty)
+              print('ROUND',rd,'CLICK',round(tx),round(ty),'ifr',st['ifr'],flush=True)
+              for i in range(14):
+                  time.sleep(1.2)
+                  s2=json.loads(state())
+                  if s2['tok']:
+                      print('TOKEN_OK',rd,len(s2['tok']),flush=True)
+                      r=submit(s2['tok'])
+                      if r and r.get('status') in (200,201): raise SystemExit(0)
+                      break
+                  if s2['ifr']==0 and i>=3: break
+              cdp('window.turnstile && window.turnstile.reset()')
+              time.sleep(2)
+              if rd%5==4:
+                  xd('key','F5'); time.sleep(12); fill()
+                  print('REFRESHED',rd,flush=True)
+          print('ALL_ROUNDS_DONE',flush=True)
+          PY
+          python3 /tmp/grind.py
