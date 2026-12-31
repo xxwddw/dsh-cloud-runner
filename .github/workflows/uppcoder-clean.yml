@@ -44,7 +44,7 @@ jobs:
               d=json.load(urllib.request.urlopen('http://127.0.0.1:9223/json/list'))
               w=[t['webSocketDebuggerUrl'] for t in d if t['type']=='page' and 'uppcoder' in t.get('url','')][0]
               ws=websocket.create_connection(w,timeout=8,suppress_origin=True)
-              ws.send(json.dumps({'id':1,'method':'Runtime.evaluate','params':{'expression':expr,'returnByValue':True}}))
+              ws.send(json.dumps({'id':1,'method':'Runtime.evaluate','params':{'expression':expr,'returnByValue':True,'awaitPromise':True}}))
               while True:
                   r=json.loads(ws.recv())
                   if r.get('id')==1:
@@ -76,7 +76,9 @@ jobs:
               for c in st['terms']:
                   if 100<c['y']<600 and not c['ck']:
                       human_click(c['x'],c['y']); time.sleep(0.2)
-              res=cdp('''async (tok) => { const r=await fetch('/api/auth/register_v2',{method:'POST',headers:{'Content-Type':'application/json','X-Turnstile-Token':tok},body:JSON.stringify({account_type:'standard',user:{username:%s,password:%s,email:%s,full_name:'DSH Cloud',accept_terms:true}})}); return {status:r.status,body:await r.text()}; }''' % (json.dumps(UNAME),json.dumps(UPASS),json.dumps(UEMAIL)),)
+              expr='(async()=>{const r=await fetch("/api/auth/register_v2",{method:"POST",headers:{"Content-Type":"application/json","X-Turnstile-Token":%s},body:JSON.stringify({account_type:"standard",user:{username:%s,password:%s,email:%s,full_name:"DSH Cloud",accept_terms:true}})});return JSON.stringify({status:r.status,body:await r.text()});})()' % (json.dumps(tok),json.dumps(UNAME),json.dumps(UPASS),json.dumps(UEMAIL))
+              raw=cdp(expr)
+              res=json.loads(raw) if raw else {}
               print('UPP_RESULT',res,flush=True)
               return res
           print('WAIT_LOAD',flush=True)
