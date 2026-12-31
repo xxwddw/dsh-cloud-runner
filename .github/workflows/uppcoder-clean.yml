@@ -16,7 +16,7 @@ jobs:
       - name: Prepare display and tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq xdotool x11-utils imagemagick
+          sudo apt-get install -y -qq xdotool x11-utils imagemagick python3-websocket
           Xvfb :99 -screen 0 1440x900x24 -ac +extension XTST >/tmp/xvfb.log 2>&1 &
           sleep 2
           mkdir -p /tmp/upp-clean
