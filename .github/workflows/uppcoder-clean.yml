@@ -24,7 +24,7 @@ jobs:
           echo "DISPLAY_READY"
       - name: Launch clean Chrome as normal user
         run: |
-          su runner -c "DISPLAY=:99 nohup google-chrome --remote-debugging-port=9223 --remote-allow-origins='*' --user-data-dir=/tmp/upp-clean --no-first-run --no-default-browser-check --window-size=1280,800 --window-position=0,0 'https://portal.uppcoder.com/auth/register' >/tmp/chrome.log 2>&1 &"
+          sudo -u runner env DISPLAY=:99 bash -c "nohup google-chrome --remote-debugging-port=9223 --remote-allow-origins='*' --user-data-dir=/tmp/upp-clean --no-first-run --no-default-browser-check --window-size=1280,800 --window-position=0,0 'https://portal.uppcoder.com/auth/register' >/tmp/chrome.log 2>&1 &"
           sleep 12
           curl -s http://127.0.0.1:9223/json/version | head -c 300
           echo
