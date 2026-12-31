@@ -38,6 +38,7 @@ jobs:
           import os,sys,time,random,json,urllib.request,websocket,subprocess
           UNAME=os.environ['UNAME']; UEMAIL=os.environ['UEMAIL']; UPASS=os.environ['UPASS']
           ENV={**os.environ,'DISPLAY':':99'}
+          OFF=87
           def xd(*args):
               return subprocess.run(['xdotool']+list(args),env=ENV,capture_output=True,text=True)
           def cdp(expr):
@@ -62,13 +63,13 @@ jobs:
               st=cdp('JSON.stringify((()=>{const e=document.querySelector("input[name=first_name]");if(!e)return null;const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})())')
               if not st: return False
               p=json.loads(st)
-              human_click(p['x'],p['y'])
+              human_click(p['x'],p['y']+OFF)
               for txt in ['DSH','Cloud','',UNAME,UEMAIL,UPASS,UPASS]:
                   if txt: xd('type','--delay','35',txt)
                   xd('key','Tab'); time.sleep(0.1)
               return True
           def state():
-              return cdp('''JSON.stringify((()=>{const e=document.querySelector('.register-turnstile');const r=e?e.getBoundingClientRect():null;return {x:r?r.x:0,y:r?r.y:0,h:r?r.height:0,tok:(document.querySelector('input[name="cf-turnstile-response"]')||{}).value||'',ifr:document.querySelectorAll('iframe').length,terms:[...document.querySelectorAll('input[type=checkbox]')].map(c=>({x:c.getBoundingClientRect().x+c.getBoundingClientRect().width/2,y:c.getBoundingClientRect().y+c.getBoundingClientRect().height/2,ck:c.checked}))};})())''')
+              return cdp('''JSON.stringify((()=>{const e=document.querySelector('.register-turnstile');const r=e?e.getBoundingClientRect():null;return {x:r?r.x:0,y:r?r.y:0,h:r?r.height:0,txt:e?e.innerText.slice(0,120):'',tok:(document.querySelector('input[name="cf-turnstile-response"]')||{}).value||'',ifr:document.querySelectorAll('iframe').length,terms:[...document.querySelectorAll('input[type=checkbox]')].map(c=>({x:c.getBoundingClientRect().x+c.getBoundingClientRect().width/2,y:c.getBoundingClientRect().y+c.getBoundingClientRect().height/2,ck:c.checked}))};})())''')
           def submit(tok):
               txt=cdp('JSON.stringify(document.body.innerText.slice(0,800))')
               print('SUBMIT_BODY',txt[:400],flush=True)
@@ -96,17 +97,18 @@ jobs:
                   xd('click','5'); xd('click','5'); xd('click','5'); time.sleep(0.3)
                   st=json.loads(state())
               tx=st['x']+27+random.uniform(-4,4); ty=st['y']+34+random.uniform(-4,4)
-              human_click(tx,ty)
+              human_click(tx,ty+OFF)
               print('ROUND',rd,'CLICK',round(tx),round(ty),'ifr',st['ifr'],flush=True)
-              for i in range(14):
-                  time.sleep(1.2)
+              for i in range(22):
+                  time.sleep(2)
                   s2=json.loads(state())
                   if s2['tok']:
                       print('TOKEN_OK',rd,len(s2['tok']),flush=True)
+              cdp('(()=>{const f=%s;for(const [n,v] of f){const e=document.querySelector(`input[name="${n}"]`);if(e&&e.value!==v){const s=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set;s.call(e,v);e.dispatchEvent(new Event("input",{bubbles:true}));}}})()' % json.dumps([['first_name','DSH'],['last_name','Cloud'],['username',UNAME],['email',UEMAIL],['password',UPASS],['confirm_password',UPASS]]))
                       r=submit(s2['tok'])
                       if r and r.get('status') in (200,201): raise SystemExit(0)
                       break
-                  if s2['ifr']==0 and i>=3: break
+                  if 'failed' in str(s2.get('txt','')).lower() and i>=3: break
               cdp('window.turnstile && window.turnstile.reset()')
               time.sleep(2)
               if rd%5==4:
