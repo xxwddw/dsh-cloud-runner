@@ -1,0 +1,53 @@
+name: uppcoder-diag
+on: workflow_dispatch
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Setup
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xdotool x11-utils python3-websocket
+          Xvfb :99 -screen 0 1440x900x24 -ac +extension XTST >/tmp/xvfb.log 2>&1 &
+          sleep 2
+          mkdir -p /tmp/upp-diag && sudo chown -R runner:runner /tmp/upp-diag
+          sudo -u runner env DISPLAY=:99 bash -c "nohup google-chrome --remote-debugging-port=9223 --remote-allow-origins='*' --user-data-dir=/tmp/upp-diag --no-first-run --no-default-browser-check --window-size=1280,800 --window-position=0,0 'https://portal.uppcoder.com/auth/register' >/tmp/chrome.log 2>&1 &"
+          sleep 20
+          curl -s http://127.0.0.1:9223/json/version | head -c 200; echo
+      - name: Inspect Turnstile
+        run: |
+          python3 - <<'PY'
+          import websocket,json,urllib.request,time
+          d=json.load(urllib.request.urlopen('http://127.0.0.1:9223/json/list'))
+          w=[t['webSocketDebuggerUrl'] for t in d if t['type']=='page' and 'uppcoder' in t.get('url','')][0]
+          ws=websocket.create_connection(w,timeout=10,suppress_origin=True)
+          mid=[0]
+          def cmd(m,p=None):
+              mid[0]+=1; ws.send(json.dumps({'id':mid[0],'method':m,'params':p or {}}))
+          def loop():
+              while True:
+                  r=json.loads(ws.recv())
+                  if r.get('method')=='Network.responseReceived':
+                      q=r['params']['response']
+                      if 'challenge' in q['url'] or 'uppcoder' in q['url']:
+                          if q['status']>=400 or 'challenge-platform' in q['url']: print('RESP',q['status'],q['url'][:180],flush=True)
+                  if r.get('method')=='Network.loadingFailed':
+                      print('FAIL',r['params'].get('errorText'),flush=True)
+          cmd('Network.enable')
+          for k in range(6):
+              cmd('Runtime.evaluate',{'expression':'''JSON.stringify({ready:document.readyState,inputs:document.querySelectorAll('input').length,ifr:[...document.querySelectorAll('iframe')].map(f=>f.src.slice(0,120)),tok:(document.querySelector('input[name="cf-turnstile-response"]')||{}).value||'',widget:document.querySelector('.register-turnstile')?.outerHTML.slice(0,300),txt:document.body.innerText.slice(-400)})''','returnByValue':True})
+              t0=time.time()
+              while time.time()-t0<2:
+                  try: loop()
+                  except: break
+              # print evaluations
+              while True:
+                  try:
+                      r=json.loads(ws.recv())
+                      if r.get('id') and r['id']%2==0: print('STATE',r.get('result',{}).get('result',{}).get('value','')[:600],flush=True)
+                  except: break
+              time.sleep(3)
+          ws.close()
+          PY
+          DISPLAY=:99 import -window root /tmp/diag.png || true
