@@ -106,15 +106,15 @@ export async function readPath(repo, file) {
   return await read(repo, file);
 }
 
-// 写文件（带 sha 乐观锁，冲突自动重试）
-export async function write(content) {
-  let cur = await read();
+// 写文件（带 sha 乐观锁，冲突自动重试）—— 可指定仓库/路径，默认沿用 GH_REPO/GH_FILE
+export async function write(content, repo = REPO, file = FILE) {
+  let cur = await read(repo, file);
   const body = {
     message: `dsh-hub update ${new Date().toISOString()}`,
     content: Buffer.from(JSON.stringify(content)).toString('base64'),
   };
   if (cur.ok) body.sha = cur.sha; // 有旧文件则带 sha 更新，否则新建
-  const r = await withRetry('PUT', `/repos/${REPO}/contents/${FILE}`, body);
+  const r = await withRetry('PUT', `/repos/${repo}/contents/${file}`, body);
   const d = parse(r);
   if (r.status !== 200 && r.status !== 201) {
     return { ok: false, status: r.status, error: d.message || r.data };
@@ -124,9 +124,10 @@ export async function write(content) {
 
 // 原子修改：read → fn(state) → write，冲突(409)自动重试整轮。
 // 三端并发认领任务时靠它保证不会有两个端领到同一个任务。
-export async function mutate(fn, maxRounds = 8, initial = {}) {
+// 可指定仓库/路径（如消息信箱 hub/messages.json），默认沿用 GH_REPO/GH_FILE。
+export async function mutate(fn, maxRounds = 8, initial = {}, repo = REPO, file = FILE) {
   for (let i = 0; i < maxRounds; i++) {
-    const cur = await read();
+    const cur = await read(repo, file);
     // 文件不存在（首次）→ 用初始空状态起步，不写 sha（新建）
     if (!cur.ok && cur.status === 404) {
       cur.ok = true; cur.content = JSON.parse(JSON.stringify(initial)); cur.sha = null;
@@ -139,7 +140,7 @@ export async function mutate(fn, maxRounds = 8, initial = {}) {
       content: Buffer.from(JSON.stringify(next)).toString('base64'),
       ...(cur.sha ? { sha: cur.sha } : {}),   // 无 sha = 新建文件
     };
-    const r = await withRetry('PUT', `/repos/${REPO}/contents/${FILE}`, body);
+    const r = await withRetry('PUT', `/repos/${repo}/contents/${file}`, body);
     if (r.status === 200 || r.status === 201) {
       return { ok: true, content: next, rounds: i + 1 };
     }
