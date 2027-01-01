@@ -22,7 +22,7 @@ name: DSH 云端执行端（公开仓库 · 第二个云端）
 
 on:
   schedule:
-    - cron: '0 */6 * * *'      # 每 6 小时（UTC）；也可用 */10 更频繁拉起
+    - cron: '0 */1 * * *'      # 每小时（UTC）接力，单次跑 56 分钟，空档 < 5 分钟
   workflow_dispatch:
 
 # 公开仓库里 GITHUB_TOKEN 只读即可（我们用 Secret 里的 PAT 访问私有信箱）
@@ -37,7 +37,7 @@ concurrency:
 jobs:
   worker:
     runs-on: ubuntu-latest
-    timeout-minutes: 355   # 5h55m，低于 6h 硬上限
+    timeout-minutes: 58    # 低于 1h 单次上限，给接力留余量
     steps:
       - name: 检出本仓库（工具代码在此）
         uses: actions/checkout@v4
@@ -52,12 +52,13 @@ jobs:
       # - name: 装浏览器（可选）
       #   run: npm i playwright && npx playwright install chromium --with-deps
 
-      - name: 启动云端执行端（连私有信箱）
+      - name: 启动云端执行端（任务 + 消息双轮询，连私有信箱）
         env:
           # ★ 私有信箱的 PAT，从本公开仓库的 Secret 注入（不要写死！）
           GITHUB_TOKEN: ${{ secrets.DSH_HUB_TOKEN }}
           GH_REPO: xxwddw/ttt           # 私有信箱仓库（不是本仓库）
           GH_FILE: hub/tasks.json
+          GH_MSG_FILE: hub/messages.json
           VAULT_REPO: xxwddw/ttt        # 私有金库仓库（与信箱同一个私有仓库）
           VAULT_FILE: hub/secrets.json  # 放法 A：私有金库（放法 B 不用这个也行）
           GH_DIRECT: '1'                # Actions 网络正常，直连 api.github.com
@@ -65,6 +66,11 @@ jobs:
           # DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           # FALLBACKKEYS_POOL: ${{ secrets.FALLBACKKEYS_POOL }}   # sk-a,sk-b,sk-c 逗号分隔=轮换池
           WORKER_ID: gh-actions-01
-          MAX_RUN_MS: '21200000'        # 5h53m，给强制结束留余量
+          MAX_RUN_MS: '3360000'         # 56 分钟，给强制结束留余量
           TASK_TIMEOUT_MS: '300000'
-        run: node tools/gh-actions-worker.mjs
+        run: |
+          node tools/gh-actions-worker.mjs &
+          W1=$!
+          node tools/gh-actions-mbox.mjs &
+          W2=$!
+          wait $W1 $W2
