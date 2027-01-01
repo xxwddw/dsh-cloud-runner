@@ -1,0 +1,38 @@
+name: jump-alwaysdata
+on:
+  workflow_dispatch:
+    inputs:
+      email:
+        default: abc19950269750@qq.com
+      password:
+        default: Dsh02-pOLs046l6AIiY7mLoT
+jobs:
+  register:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Register via GitHub Actions US jump host
+        env:
+          UEMAIL: ${{ inputs.email }}
+          UPASS: ${{ inputs.password }}
+        run: |
+          python3 - <<'PY'
+          import os, re, requests
+          s=requests.Session()
+          s.headers.update({'User-Agent':'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36'})
+          url='https://www.alwaysdata.com/en/register/'
+          r=s.get(url,timeout=25)
+          print('GET',r.status_code,len(r.text),r.url,flush=True)
+          m=re.search(r"name='csrfmiddlewaretoken' value='([^']+)'",r.text)
+          tok=m.group(1) if m else ''
+          print('CSRF',len(tok),flush=True)
+          data={'csrfmiddlewaretoken':tok,'email':os.environ['UEMAIL'],'password':os.environ['UPASS'],'privacy_policy':'on','on_the_fly_alias':''}
+          r2=s.post(url,data=data,headers={'Referer':url,'Origin':'https://www.alwaysdata.com'},timeout=30,allow_redirects=True)
+          print('POST',r2.status_code,len(r2.text),r2.url,flush=True)
+          txt=re.sub(r'<[^>]+>',' ',r2.text)
+          txt=re.sub(r'\s+',' ',txt)
+          print('BODY',txt[:1200],flush=True)
+          print('COOKIES',list(s.cookies.get_dict().keys()),flush=True)
+          for kw in ['confirm','verify','registered','account','error','already','password','email']:
+              if kw in txt.lower(): print('HINT',kw,flush=True)
+          PY
