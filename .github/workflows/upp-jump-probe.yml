@@ -17,17 +17,18 @@ jobs:
           echo "104.18.17.146 brunhild.challenges.cloudflare.com" | sudo tee -a /etc/hosts
           echo "104.18.16.146 challenges.cloudflare.com" | sudo tee -a /etc/hosts
           echo "104.18.17.146 challenges.cloudflare.com" | sudo tee -a /etc/hosts
+          echo "--- curl checks from runner ---"
+          curl -sS --max-time 20 -o /dev/null -w 'SIGNUP_CFG %{http_code} %{size_download}\n' https://portal.uppcoder.com/api/auth/signup-config || true
+          curl -sSL --max-time 20 -o /dev/null -w 'TURNSTILE_JS %{http_code} %{size_download}\n' 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit' || true
+          curl -sS --max-time 20 -o /dev/null -w 'BRUNHILD %{http_code} %{size_download}\n' 'https://brunhild.challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1?ray=0000000000000000' || true
+          getent ahosts challenges.cloudflare.com | head -5
+          getent ahosts brunhild.challenges.cloudflare.com | head -5
           Xvfb :99 -screen 0 1440x900x24 -ac +extension XTST >/tmp/xvfb.log 2>&1 &
           sleep 2
           mkdir -p /tmp/upp-probe && sudo chown -R runner:runner /tmp/upp-probe
-          sudo -u runner env DISPLAY=:99 bash -c "nohup google-chrome --remote-debugging-port=9223 --remote-allow-origins='*' --user-data-dir=/tmp/upp-probe --no-first-run --no-default-browser-check --window-size=1280,800 --window-position=0,0 'about:blank' >/tmp/chrome.log 2>&1 &"
-          sleep 4
-          echo "--- curl checks from runner ---"
-          curl -sS -o /dev/null -w 'SIGNUP_CFG %{http_code} %{size_download}\n' https://portal.uppcoder.com/api/auth/signup-config
-          curl -sS -o /dev/null -w 'TURNSTILE_JS %{http_code} %{size_download}\n' 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
-          curl -sS -o /dev/null -w 'BRUNHILD %{http_code} %{size_download}\n' 'https://brunhild.challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1?ray=0000000000000000'
-          getent ahosts challenges.cloudflare.com | head -5
-          getent ahosts brunhild.challenges.cloudflare.com | head -5
+          sudo -u runner env DISPLAY=:99 bash -c "setsid google-chrome --remote-debugging-port=9223 --remote-allow-origins='*' --user-data-dir=/tmp/upp-probe --no-first-run --no-default-browser-check --window-size=1280,800 --window-position=0,0 'about:blank' >/tmp/chrome.log 2>&1 < /dev/null &"
+          for i in $(seq 1 15); do sleep 2; curl -s http://127.0.0.1:9223/json/version | head -c 200 && break; done; echo
+          cat /tmp/chrome.log | tail -n 10
       - name: Navigate with full network capture
         run: |
           python3 - <<'PY'
