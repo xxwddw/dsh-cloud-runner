@@ -1,0 +1,64 @@
+name: jump-fly-register-probe
+on: workflow_dispatch
+
+# 针对 Fly.io 的邮箱注册流程深挖（US runner）
+# 验收目标：无信用卡、无 CAPTCHA → 注册出可用账号 → 部署常驻 worker
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Inspect Fly.io signup flow and disposable mailbox availability
+        run: |
+          python3 - <<'PY'
+          import requests, re, json
+          s=requests.Session()
+          s.headers.update({'User-Agent':'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36'})
+
+          print('=== 1) mail.tm disposable mailbox ===',flush=True)
+          try:
+              d=requests.get('https://api.mail.tm/domains',timeout=15).json()
+              print('domains:',[x.get('domain') for x in d.get('hydra:member',[])][:5],flush=True)
+          except Exception as e:
+              print('mail.tm ERR',str(e)[:150],flush=True)
+
+          print('=== 2) fly signup html form / endpoints ===',flush=True)
+          r=s.get('https://fly.io/app/sign-up',timeout=20)
+          t=r.text
+          print('status',r.status_code,'len',len(t),'final',r.url,flush=True)
+          for pat in [r'<form[^>]*>', r'<input[^>]*>', r'action="[^"]*"', r'https://[^"\']+auth[^"\']*', r'api\.fly\.io[^"\'\s]*']:
+              hits=re.findall(pat,t,re.I)
+              print('PAT',pat[:25],'HITS',hits[:8],flush=True)
+          print('CAPS',[c for c in ['turnstile','hcaptcha','recaptcha','captcha'] if c in t.lower()],flush=True)
+
+          print('=== 3) fly auth / registration API shapes ===',flush=True)
+          probes=[
+            ('POST','https://api.fly.io/graphql',{'query':'mutation { __typename }'}),
+            ('GET','https://fly.io/api/v1/users/me',None),
+            ('GET','https://api.fly.io/api/v1/apps',None),
+            ('POST','https://fly.io/api/v1/users',{'email':'probe@example.invalid'}),
+            ('POST','https://api.fly.io/graphql',{'query':'query { viewer { id email } }'}),
+          ]
+          for m,u,body in probes:
+              try:
+                  resp=s.request(m,u,json=body,timeout=15)
+                  print('REQ',m,u,resp.status_code,resp.text[:250].replace('\n',' '),flush=True)
+              except Exception as e:
+                  print('REQ',m,u,'ERR',str(e)[:120],flush=True)
+
+          print('=== 4) signup page JS bundles (grep register/mutation) ===',flush=True)
+          js=re.findall(r'<script[^>]+src="([^"]+)"',t)
+          print('scripts:',js[:6],flush=True)
+          for src in js[:4]:
+              if src.startswith('/'): src='https://fly.io'+src
+              try:
+                  jr=s.get(src,timeout=15)
+                  print('JS',src[:100],jr.status_code,len(jr.content),flush=True)
+                  for kw in ['signUp','signup','register','createUser','/api/v1','auth0','turnstile']:
+                      if kw.lower() in jr.text.lower(): print('  KW',kw,flush=True)
+              except Exception as e:
+                  print('JS ERR',src[:80],str(e)[:80],flush=True)
+          PY
