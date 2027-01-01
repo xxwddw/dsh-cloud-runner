@@ -46,6 +46,7 @@
 import { execSync } from 'node:child_process';
 import { mutate } from './ghstore.mjs';
 import { loadSecrets, injectToEnv, clearFromEnv, makeRedactor } from './secrets.mjs';
+import { createRelay } from './relay.mjs';
 
 const WORKER_ID = process.env.WORKER_ID || 'gh-actions-01';
 const MAX_RUN_MS = Number(process.env.MAX_RUN_MS || 21000000);
@@ -212,10 +213,13 @@ async function execute(task) {
 }
 
 log(`启动，任务信箱=${process.env.GH_REPO} 身份=${WORKER_ID} 单次上限=${Math.round(MAX_RUN_MS/60000)}分钟`);
+// 接力：临近超时前 dispatch 下一棒，绕开不可靠的 schedule 队列（详见 relay.mjs 头注释）
+const relay = createRelay({ maxRunMs: MAX_RUN_MS });
 await initSecrets();   // 从私有金库读密钥到内存（不落盘）
 let idle = 0;
 while (running && Date.now() - started < MAX_RUN_MS - 60000) {
   try {
+    await relay.tick(Date.now() - started);
     const task = await claim();
     if (task) {
       idle = 0;
@@ -231,7 +235,7 @@ while (running && Date.now() - started < MAX_RUN_MS - 60000) {
     } else {
       idle++;
       // 公开仓库免费不限分钟：空闲不退出，持续驻留直到接近 6h 上限
-      // （到点被 GitHub 强制结束后由 cron 重新拉起，等于准常驻）
+      // 到点被 GitHub 强制结束前，relay.tick() 已提前 dispatch 下一棒接班（不依赖 cron）
       await new Promise((r) => setTimeout(r, POLL_MS));
       if (idle % 120 === 0) log(`空闲驻留中（已 ${Math.round((Date.now()-started)/60000)} 分钟），等任务…`);
     }
