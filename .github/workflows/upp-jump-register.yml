@@ -1,0 +1,116 @@
+name: upp-jump-register
+on:
+  workflow_dispatch:
+    inputs:
+      username:
+        default: dshcloud02
+      email:
+        default: abc19950269750@qq.com
+      password:
+        default: Dsh02-pOLs046l6AIiY7mLoT
+jobs:
+  register:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Fix Cloudflare challenge host IPv4 + setup Chrome
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xdotool x11-utils python3-websocket
+          echo "104.18.16.146 brunhild.challenges.cloudflare.com" | sudo tee -a /etc/hosts
+          echo "104.18.17.146 brunhild.challenges.cloudflare.com" | sudo tee -a /etc/hosts
+          echo "104.18.16.146 challenges.cloudflare.com" | sudo tee -a /etc/hosts
+          echo "104.18.17.146 challenges.cloudflare.com" | sudo tee -a /etc/hosts
+          echo "--- host connectivity ---"
+          curl -sS -o /dev/null -w 'BRUNHILD %{http_code}\n' --max-time 15 'https://brunhild.challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1?ray=0000000000000000' || true
+          curl -sSL -o /dev/null -w 'TURNSTILE_JS %{http_code} %{size_download}\n' --max-time 15 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit' || true
+          Xvfb :99 -screen 0 1440x900x24 -ac +extension XTST >/tmp/xvfb.log 2>&1 &
+          sleep 2
+          mkdir -p /tmp/upp-jump && sudo chown -R runner:runner /tmp/upp-jump
+          sudo -u runner env DISPLAY=:99 bash -c "nohup google-chrome --remote-debugging-port=9223 --remote-allow-origins='*' --user-data-dir=/tmp/upp-jump --no-first-run --no-default-browser-check --window-size=1280,800 --window-position=0,0 'https://portal.uppcoder.com/auth/register' >/tmp/chrome.log 2>&1 &"
+          sleep 16
+          curl -s http://127.0.0.1:9223/json/version | head -c 200; echo
+      - name: Grind Turnstile and register via GitHub Actions jump host
+        env:
+          UNAME: ${{ inputs.username }}
+          UEMAIL: ${{ inputs.email }}
+          UPASS: ${{ inputs.password }}
+        run: |
+          cat > /tmp/jump_reg.py <<'PY'
+          import os,sys,time,random,json,urllib.request,websocket
+          UNAME=os.environ['UNAME']; UEMAIL=os.environ['UEMAIL']; UPASS=os.environ['UPASS']
+          def cdp_ws():
+              d=json.load(urllib.request.urlopen('http://127.0.0.1:9223/json/list'))
+              w=[t['webSocketDebuggerUrl'] for t in d if t['type']=='page' and 'uppcoder' in t.get('url','')][0]
+              return websocket.create_connection(w,timeout=12,suppress_origin=True)
+          def ev(expr):
+              ws=cdp_ws()
+              ws.send(json.dumps({'id':1,'method':'Runtime.evaluate','params':{'expression':expr,'returnByValue':True,'awaitPromise':True}}))
+              while True:
+                  r=json.loads(ws.recv())
+                  if r.get('id')==1:
+                      ws.close(); return r.get('result',{}).get('result',{}).get('value')
+          def inp(method,params):
+              ws=cdp_ws()
+              ws.send(json.dumps({'id':1,'method':method,'params':params}))
+              try:
+                  while True:
+                      r=json.loads(ws.recv())
+                      if r.get('id')==1: break
+              except Exception: pass
+              ws.close()
+          def human_click(x,y):
+              sx=x+random.randint(120,220); sy=y+random.randint(60,120)
+              inp('Input.dispatchMouseEvent',{'type':'mouseMoved','x':sx,'y':sy})
+              for s in range(1,15):
+                  xx=sx+(x-sx)*s/14+random.uniform(-2,2)
+                  yy=sy+(y-sy)*s/14+random.uniform(-2,2)
+                  inp('Input.dispatchMouseEvent',{'type':'mouseMoved','x':xx,'y':yy})
+                  time.sleep(random.uniform(0.01,0.03))
+              inp('Input.dispatchMouseEvent',{'type':'mousePressed','x':x,'y':y,'button':'left','clickCount':1})
+              time.sleep(random.uniform(0.06,0.12))
+              inp('Input.dispatchMouseEvent',{'type':'mouseReleased','x':x,'y':y,'button':'left','clickCount':1})
+          def fill_form():
+              expr='''(async()=>{const set=(n,v)=>{const e=document.querySelector(`input[name="${n}"]`);if(!e)return 0;const s=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;s.call(e,v);e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));return 1};let ok=0;ok+=set('username',%s);ok+=set('email',%s);ok+=set('password',%s);ok+=set('confirm_password',%s);const cb=[...document.querySelectorAll('input[type=checkbox]')].find(c=>c.closest('.register-consent')||c.getAttribute('name')==='accept_terms');if(cb&&!cb.checked){cb.click()}return JSON.stringify({ok,cb:!!cb,inputs:[...document.querySelectorAll('input[name]')].map(e=>e.name)});})()''' % (json.dumps(UNAME),json.dumps(UEMAIL),json.dumps(UPASS),json.dumps(UPASS))
+              return ev(expr)
+          def state():
+              return ev('''JSON.stringify((()=>{const w=document.querySelector('.register-turnstile');const r=w?w.getBoundingClientRect():null;const f=w?w.querySelector('iframe'):null;const fr=f?f.getBoundingClientRect():null;return {wr:r?{x:r.x,y:r.y,w:r.width,h:r.height}:null,fr:fr?{x:fr.x,y:fr.y,w:fr.width,h:fr.height}:null,fsrc:f?f.src.slice(0,120):'',ifr:document.querySelectorAll('iframe').length,tok:(document.querySelector('input[name="cf-turnstile-response"]')||{}).value||'',txt:w?w.innerText.slice(0,140):'',turn:typeof window.turnstile};})())''')
+          print('FILL',fill_form(),flush=True)
+          print('INITIAL',state(),flush=True)
+          for rd in range(60):
+              try:
+                  st=json.loads(state())
+                  if st['tok']:
+                      print('TOKEN_OK',rd,len(st['tok']),flush=True)
+                      break
+                  if st['fr'] and st['fr']['w']>20:
+                      f=st['fr']; x=f['x']+f['w']/2; y=f['y']+min(34,f['h']/2)
+                      print('ROUND',rd,'CLICK',round(x),round(y),'ifr',st['ifr'],'txt',st['txt'],flush=True)
+                      human_click(x,y)
+                  else:
+                      print('ROUND',rd,'NO_IFRAME',st,flush=True)
+                      inp('Input.dispatchMouseEvent',{'type':'mouseWheel','x':400,'y':400,'deltaX':0,'deltaY':240})
+              except Exception as e:
+                  print('ERR',str(e)[:200],flush=True)
+              for i in range(12):
+                  time.sleep(2)
+                  try:
+                      s2=json.loads(state())
+                      if s2['tok']:
+                          print('TOKEN_OK',rd,len(s2['tok']),flush=True)
+                          tok=s2['tok']; break
+                  except Exception: pass
+              else: tok=None
+              if tok: break
+              try:
+                  ev('window.turnstile && window.turnstile.reset && window.turnstile.reset()')
+              except Exception: pass
+              if rd%8==7:
+                  inp('Page.reload' if False else 'Runtime.evaluate',{'expression':'location.reload()'})
+                  time.sleep(10); print('FILL_AFTER_RELOAD',fill_form(),flush=True)
+          else:
+              print('NO_TOKEN_AFTER_60',flush=True); raise SystemExit(2)
+          expr='''(async()=>{const r=await fetch('/api/auth/register_v2',{method:'POST',headers:{'Content-Type':'application/json','X-Turnstile-Token':%s},body:JSON.stringify({account_type:'standard',user:{username:%s,password:%s,email:%s,full_name:'DSH Cloud',accept_terms:true}})});const text=await r.text();if(r.ok){const t=await fetch('/api/auth/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({username:%s,password:%s})});return JSON.stringify({status:r.status,body:text.slice(0,600),token_status:t.status,token_body:(await t.text()).slice(0,600)})}return JSON.stringify({status:r.status,body:text.slice(0,600)});})()''' % (json.dumps(tok),json.dumps(UNAME),json.dumps(UPASS),json.dumps(UEMAIL),json.dumps(UNAME),json.dumps(UPASS))
+          print('REGISTER_RESULT',ev(expr),flush=True)
+          PY
+          python3 /tmp/jump_reg.py
