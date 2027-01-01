@@ -1,0 +1,28 @@
+name: jump-hf-probe
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Probe Hugging Face signup from US runner
+        run: |
+          python3 - <<'PY'
+          import requests, re
+          s=requests.Session()
+          s.headers.update({'User-Agent':'Mozilla/5.0 (X11; Linux x86_64) Chrome/159.0.0.0 Safari/537.36'})
+          for u in ['https://huggingface.co/signup','https://huggingface.co/api/auth/signup','https://huggingface.co/login']:
+              try:
+                  r=s.get(u,timeout=20)
+                  t=r.text
+                  print('URL',u,r.status_code,len(t),r.url,flush=True)
+                  print('  CAPS',[c for c in ['turnstile','hcaptcha','recaptcha','captcha'] if c in t.lower()],flush=True)
+                  print('  FORMS',re.findall(r'<form[^>]+>',t)[:3],flush=True)
+                  print('  INPUTS',re.findall(r'<input[^>]+>',t)[:10],flush=True)
+              except Exception as e: print('URL',u,'ERR',str(e)[:150],flush=True)
+          # check signup POST
+          try:
+              r=s.post('https://huggingface.co/api/auth/signup',json={'email':'abc19950269750@qq.com','password':'Dsh02-pOLs046l6AIiY7mLoT'},timeout=20)
+              print('POST_SIGNUP',r.status_code,r.text[:400],flush=True)
+          except Exception as e: print('POST_SIGNUP_ERR',str(e)[:150],flush=True)
+          PY
