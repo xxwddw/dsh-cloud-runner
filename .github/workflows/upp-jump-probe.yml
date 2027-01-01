@@ -13,6 +13,10 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq xdotool x11-utils python3-websocket
+          echo "104.18.16.146 brunhild.challenges.cloudflare.com" | sudo tee -a /etc/hosts
+          echo "104.18.17.146 brunhild.challenges.cloudflare.com" | sudo tee -a /etc/hosts
+          echo "104.18.16.146 challenges.cloudflare.com" | sudo tee -a /etc/hosts
+          echo "104.18.17.146 challenges.cloudflare.com" | sudo tee -a /etc/hosts
           Xvfb :99 -screen 0 1440x900x24 -ac +extension XTST >/tmp/xvfb.log 2>&1 &
           sleep 2
           mkdir -p /tmp/upp-probe && sudo chown -R runner:runner /tmp/upp-probe
