@@ -1,0 +1,46 @@
+name: jump-targets-probe
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Probe overseas cloud sandbox signup pages from US runner
+        run: |
+          python3 - <<'PY'
+          import requests, re, concurrent.futures
+          targets = {
+            'huggingface': 'https://huggingface.co/signup',
+            'huggingface_api': 'https://huggingface.co/api/me',
+            'render': 'https://dashboard.render.com/register',
+            'pythonanywhere': 'https://www.pythonanywhere.com/registration/register/individual/',
+            'replit': 'https://replit.com/signup',
+            'glitch': 'https://glitch.com/signup',
+            'fly': 'https://fly.io/app/sign-up',
+            'koyeb': 'https://app.koyeb.com/auth/signup',
+            'railway': 'https://railway.app/login',
+            'northflank': 'https://app.northflank.com/auth/signup',
+            'codesandbox': 'https://codesandbox.io/signin',
+            'stackblitz': 'https://stackblitz.com/login',
+            'valtown': 'https://www.val.town/signup',
+            'deno': 'https://dash.deno.com/login',
+            'cloady': 'https://cloady.com/api/auth/providers',
+            'uppcoder': 'https://portal.uppcoder.com/api/auth/signup-config',
+            'openshift': 'https://developers.redhat.com/developer-sandbox/get-started',
+            'alwaysdata': 'https://www.alwaysdata.com/en/signup/',
+            'waifly': 'https://waifly.dev/signup',
+            'deta': 'https://deta.space/',
+          }
+          def check(kv):
+              k,u=kv
+              try:
+                  r=requests.get(u,timeout=18,headers={'User-Agent':'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/159.0.0.0 Safari/537.36'})
+                  t=r.text
+                  caps=[c for c in ['turnstile','hcaptcha','recaptcha','captcha','challenges.cloudflare.com'] if c in t.lower()]
+                  return (k,r.status_code,len(t),caps,r.url[:100])
+              except Exception as e:
+                  return (k,'ERR',0,[],str(e)[:100])
+          with concurrent.futures.ThreadPoolExecutor(max_workers=10) as ex:
+              for row in ex.map(check, targets.items()):
+                  print('TARGET',row[0],row[1],row[2],'CAPS=',row[3],'URL=',row[4],flush=True)
+          PY
