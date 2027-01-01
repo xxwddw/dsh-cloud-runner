@@ -5,17 +5,29 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
-      - name: Probe Koyeb WorkOS signup from US runner
+      - name: Discover Koyeb auth flow from US runner
         run: |
           python3 - <<'PY'
           import requests, re
-          u='https://auth.koyeb.com/authorize?client_id=client_01JZ7TR12M399YV1D6XFHXP1K6&redirect_uri=https%3A%2F%2Fapp.koyeb.com%2Fauth%2Fcallback&response_type=code&screen_hint=sign-up'
+          s=requests.Session()
+          s.headers.update({'User-Agent':'Mozilla/5.0 (X11; Linux x86_64) Chrome/159.0.0.0 Safari/537.36'})
+          for u in [
+            'https://app.koyeb.com/auth/signup',
+            'https://app.koyeb.com/auth/github',
+            'https://auth.koyeb.com/.well-known/openid-configuration',
+            'https://auth.koyeb.com/oauth/authorize?client_id=client_01JZ7TR12M399YV1D6XFHXP1K6&redirect_uri=https%3A%2F%2Fapp.koyeb.com%2Fauth%2Fcallback&response_type=code&screen_hint=sign-up',
+          ]:
+              try:
+                  r=s.get(u,timeout=20,allow_redirects=False)
+                  print('URL',u,'=>',r.status_code,'LOC',r.headers.get('location','')[:250],'LEN',len(r.content),flush=True)
+                  if r.status_code==200 and len(r.content)<5000: print('  BODY',r.text[:400],flush=True)
+              except Exception as e: print('URL',u,'ERR',str(e)[:150],flush=True)
+          # follow github auth redirect chain
           try:
-              r=requests.get(u,timeout=25,allow_redirects=True)
-              print('AUTH',r.status_code,len(r.text),r.url,flush=True)
+              r=s.get('https://app.koyeb.com/auth/github',timeout=25,allow_redirects=True)
+              print('CHAIN',r.status_code,r.url,len(r.text),flush=True)
               print('CAPS',[c for c in ['turnstile','hcaptcha','recaptcha','captcha'] if c in r.text.lower()],flush=True)
-              print('INPUTS',re.findall(r'<input[^>]+>',r.text)[:15],flush=True)
-              print('FORMS',re.findall(r'<form[^>]+>',r.text)[:5],flush=True)
-              print('TEXT',re.sub(r'\s+',' ',re.sub(r'<[^>]+>',' ',r.text))[:800],flush=True)
-          except Exception as e: print('ERR',str(e)[:200],flush=True)
+              print('INPUTS',re.findall(r'<input[^>]+>',r.text)[:10],flush=True)
+              print('TEXT',re.sub(r'\s+',' ',re.sub(r'<[^>]+>',' ',r.text))[:500],flush=True)
+          except Exception as e: print('CHAIN_ERR',str(e)[:200],flush=True)
           PY
