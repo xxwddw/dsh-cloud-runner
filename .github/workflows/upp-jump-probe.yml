@@ -9,54 +9,61 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Setup Xvfb and clean Chrome
+      - name: Setup Xvfb and clean Chrome (blank page)
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq xdotool x11-utils python3-websocket
           Xvfb :99 -screen 0 1440x900x24 -ac +extension XTST >/tmp/xvfb.log 2>&1 &
           sleep 2
           mkdir -p /tmp/upp-probe && sudo chown -R runner:runner /tmp/upp-probe
-          sudo -u runner env DISPLAY=:99 bash -c "nohup google-chrome --remote-debugging-port=9223 --remote-allow-origins='*' --user-data-dir=/tmp/upp-probe --no-first-run --no-default-browser-check --window-size=1280,800 --window-position=0,0 '${{ inputs.url }}' >/tmp/chrome.log 2>&1 &"
-          sleep 18
-          curl -s http://127.0.0.1:9223/json/list | head -c 400; echo
-      - name: Inspect Turnstile widget and network
+          sudo -u runner env DISPLAY=:99 bash -c "nohup google-chrome --remote-debugging-port=9223 --remote-allow-origins='*' --user-data-dir=/tmp/upp-probe --no-first-run --no-default-browser-check --window-size=1280,800 --window-position=0,0 'about:blank' >/tmp/chrome.log 2>&1 &"
+          sleep 4
+          echo "--- curl checks from runner ---"
+          curl -sS -o /dev/null -w 'SIGNUP_CFG %{http_code} %{size_download}\n' https://portal.uppcoder.com/api/auth/signup-config
+          curl -sS -o /dev/null -w 'TURNSTILE_JS %{http_code} %{size_download}\n' 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
+          curl -sS -o /dev/null -w 'BRUNHILD %{http_code} %{size_download}\n' 'https://brunhild.challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1?ray=0000000000000000'
+          getent ahosts challenges.cloudflare.com | head -5
+          getent ahosts brunhild.challenges.cloudflare.com | head -5
+      - name: Navigate with full network capture
         run: |
           python3 - <<'PY'
-          import websocket,json,urllib.request,time,base64
+          import websocket,json,urllib.request,time
           d=json.load(urllib.request.urlopen('http://127.0.0.1:9223/json/list'))
-          w=[t['webSocketDebuggerUrl'] for t in d if t['type']=='page' and 'uppcoder' in t.get('url','')][0]
+          w=[t['webSocketDebuggerUrl'] for t in d if t['type']=='page'][0]
           ws=websocket.create_connection(w,timeout=12,suppress_origin=True)
           mid=[0]
           def cmd(m,p=None):
               mid[0]+=1; myid=mid[0]; ws.send(json.dumps({'id':myid,'method':m,'params':p or {}})); return myid
-          def drain(sec=2):
-              t0=time.time()
-              while time.time()-t0<sec:
-                  try: r=json.loads(ws.recv())
-                  except Exception: break
-                  m=r.get('method')
-                  if m=='Network.responseReceived':
-                      q=r['params']['response']
-                      u=q['url']
-                      if any(k in u for k in ['challenge','cloudflare','uppcoder','turnstile','pat']) and (q['status']>=400 or 'challenge' in u or 'pat' in u):
-                          print('RESP',q['status'],u[:200],flush=True)
-                  elif m=='Network.loadingFailed':
-                      print('LOADFAIL',r['params'].get('errorText'),r['params'].get('type'),flush=True)
-                  elif m=='Runtime.exceptionThrown':
-                      print('EXC',str(r['params'].get('exceptionDetails',{}).get('text',''))[:200],flush=True)
-                  elif m=='Runtime.consoleAPICalled':
-                      args=' '.join(str(a.get('value',a.get('description',''))) for a in r['params'].get('args',[]))
-                      if r['params'].get('type') in ('error','warning'): print('CONSOLE',r['params'].get('type'),args[:250],flush=True)
-                  elif r.get('id')==watch_id:
-                      print('STATE',str(r.get('result',{}).get('result',{}).get('value',''))[:1400],flush=True)
           cmd('Runtime.enable'); cmd('Network.enable'); cmd('Log.enable'); cmd('Page.enable')
-          expr='''JSON.stringify({url:location.href,ready:document.readyState,title:document.title,inputs:document.querySelectorAll('input').length,ifr:[...document.querySelectorAll('iframe')].map(f=>f.src.slice(0,180)),tok:(document.querySelector('input[name="cf-turnstile-response"]')||{}).value||'',widget:document.querySelector('.register-turnstile')?.outerHTML.slice(0,400),sitekeys:[...document.querySelectorAll('[data-sitekey]')].map(e=>e.getAttribute('data-sitekey')),txt:document.body.innerText.slice(-700)})'''
-          for k in range(8):
-              watch_id=cmd('Runtime.evaluate',{'expression':expr,'returnByValue':True})
-              drain(2.5)
-              time.sleep(1)
-          shot=cmd('Page.captureScreenshot',{'format':'png'})
-          drain(2)
-          print('PROBE_DONE',flush=True)
+          cmd('Page.navigate',{'url':'${{ inputs.url }}'})
+          watch=None; last=-99
+          t0=time.time()
+          while time.time()-t0<45:
+              try: r=json.loads(ws.recv())
+              except Exception: break
+              m=r.get('method')
+              if m=='Network.requestWillBeSent':
+                  u=r['params']['request']['url']
+                  if any(k in u for k in ['challenge','cloudflare','turnstile','signup-config','/pat','cdn-cgi']):
+                      print('REQ',u[:220],flush=True)
+              elif m=='Network.responseReceived':
+                  q=r['params']['response']; u=q['url']
+                  if any(k in u for k in ['challenge','cloudflare','turnstile','signup-config','/pat','cdn-cgi']):
+                      print('RESP',q['status'],u[:220],flush=True)
+              elif m=='Network.loadingFailed':
+                  print('LOADFAIL',r['params'].get('errorText'),r['params'].get('type'),flush=True)
+              elif m=='Runtime.exceptionThrown':
+                  print('EXC',str(r['params'].get('exceptionDetails',{}).get('text',''))[:200],flush=True)
+              elif m=='Runtime.consoleAPICalled':
+                  args=' '.join(str(a.get('value',a.get('description',''))) for a in r['params'].get('args',[]))
+                  print('CONSOLE',r['params'].get('type'),args[:250],flush=True)
+              elif m=='Log.entryAdded':
+                  e=r['params']['entry']; print('LOG',e.get('level'),e.get('text','')[:200],flush=True)
+              elif r.get('id')==watch:
+                  print('STATE',str(r.get('result',{}).get('result',{}).get('value',''))[:1600],flush=True); watch=None
+              if watch is None and time.time()-t0-last>=6:
+                  last=time.time()-t0
+                  watch=cmd('Runtime.evaluate',{'expression':'''JSON.stringify({url:location.href,ts:typeof window.turnstile,script:!!document.querySelector('script[src*="turnstile"]'),ifr:[...document.querySelectorAll('iframe')].map(f=>f.src.slice(0,180)),wi:document.querySelector('.register-turnstile')?.getBoundingClientRect().toJSON(),html:document.querySelector('.register-turnstile')?.outerHTML.slice(0,500),tok:(document.querySelector('input[name="cf-turnstile-response"]')||{}).value||''})''','returnByValue':True})
+          print('PROBE2_DONE',flush=True)
           ws.close()
           PY
