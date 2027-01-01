@@ -1,0 +1,107 @@
+name: upp-jump-v2
+on:
+  workflow_dispatch:
+    inputs:
+      username:
+        default: dshcloud02
+      email:
+        default: abc19950269750@qq.com
+      password:
+        default: Dsh02-pOLs046l6AIiY7mLoT
+jobs:
+  register:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Fix Cloudflare hosts and launch Chrome
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-websocket
+          echo "104.18.16.146 brunhild.challenges.cloudflare.com" | sudo tee -a /etc/hosts
+          echo "104.18.17.146 brunhild.challenges.cloudflare.com" | sudo tee -a /etc/hosts
+          echo "104.18.16.146 challenges.cloudflare.com" | sudo tee -a /etc/hosts
+          echo "104.18.17.146 challenges.cloudflare.com" | sudo tee -a /etc/hosts
+          Xvfb :99 -screen 0 1440x900x24 -ac +extension XTST >/tmp/xvfb.log 2>&1 &
+          sleep 2
+          mkdir -p /tmp/upp-v2 && sudo chown -R runner:runner /tmp/upp-v2
+          sudo -u runner env DISPLAY=:99 bash -c "setsid google-chrome --remote-debugging-port=9223 --remote-allow-origins='*' --user-data-dir=/tmp/upp-v2 --no-first-run --no-default-browser-check --window-size=1280,800 --window-position=0,0 'https://portal.uppcoder.com/auth/register' >/tmp/chrome.log 2>&1 < /dev/null &"
+          for i in $(seq 1 15); do sleep 2; curl -s http://127.0.0.1:9223/json/version | head -c 120 && break; done; echo
+      - name: Click Turnstile checkbox (Shadow DOM aware) and register
+        env:
+          UNAME: ${{ inputs.username }}
+          UEMAIL: ${{ inputs.email }}
+          UPASS: ${{ inputs.password }}
+        run: |
+          cat > /tmp/v2.py <<'PY'
+          import os,time,random,json,urllib.request,websocket
+          UNAME=os.environ['UNAME']; UEMAIL=os.environ['UEMAIL']; UPASS=os.environ['UPASS']
+          def ws():
+              d=json.load(urllib.request.urlopen('http://127.0.0.1:9223/json/list'))
+              u=[t['webSocketDebuggerUrl'] for t in d if t['type']=='page' and 'uppcoder' in t.get('url','')][0]
+              return websocket.create_connection(u,timeout=12,suppress_origin=True)
+          def ev(expr):
+              w=ws(); w.send(json.dumps({'id':1,'method':'Runtime.evaluate','params':{'expression':expr,'returnByValue':True,'awaitPromise':True}}))
+              while True:
+                  r=json.loads(w.recv())
+                  if r.get('id')==1: w.close(); return r.get('result',{}).get('result',{}).get('value')
+          def inp(method,params):
+              w=ws(); w.send(json.dumps({'id':1,'method':method,'params':params}))
+              try:
+                  while True:
+                      r=json.loads(w.recv())
+                      if r.get('id')==1: break
+              except Exception: pass
+              w.close()
+          def human_click(x,y):
+              sx=x+random.randint(100,200); sy=y+random.randint(50,100)
+              inp('Input.dispatchMouseEvent',{'type':'mouseMoved','x':sx,'y':sy})
+              for s in range(1,13):
+                  inp('Input.dispatchMouseEvent',{'type':'mouseMoved','x':sx+(x-sx)*s/12+random.uniform(-2,2),'y':sy+(y-sy)*s/12+random.uniform(-2,2)})
+                  time.sleep(random.uniform(0.012,0.03))
+              inp('Input.dispatchMouseEvent',{'type':'mousePressed','x':x,'y':y,'button':'left','clickCount':1})
+              time.sleep(random.uniform(0.07,0.13))
+              inp('Input.dispatchMouseEvent',{'type':'mouseReleased','x':x,'y':y,'button':'left','clickCount':1})
+          def fill():
+              return ev('''(async()=>{const set=(n,v)=>{const e=document.querySelector(`input[name="${n}"]`);if(!e)return 0;const s=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;s.call(e,v);e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));return 1};let ok=0;ok+=set('first_name','DSH');ok+=set('last_name','Cloud');ok+=set('username',%s);ok+=set('email',%s);ok+=set('password',%s);const cb=[...document.querySelectorAll('input[type=checkbox]')].find(c=>c.closest('.register-consent')||c.getAttribute('name')==='accept_terms');if(cb&&!cb.checked)cb.click();return JSON.stringify({ok,cb:!!cb});})()''' % (json.dumps(UNAME),json.dumps(UEMAIL),json.dumps(UPASS)))
+          def state():
+              return ev('''JSON.stringify((()=>{const w=document.querySelector('.register-turnstile');const r=w?w.getBoundingClientRect():null;const sh=w&&w.firstElementChild&&w.firstElementChild.shadowRoot;return {wr:r?{x:r.x,y:r.y,w:r.width,h:r.height}:null,shadow:!!sh,shIfr:sh?sh.querySelectorAll('iframe').length:0,tok:(document.querySelector('input[name="cf-turnstile-response"]')||{}).value||'',txt:w?w.innerText.slice(0,120):''};})())''')
+          def register(tok):
+              expr='''(async()=>{const r=await fetch('/api/auth/register_v2',{method:'POST',headers:{'Content-Type':'application/json','X-Turnstile-Token':%s},body:JSON.stringify({account_type:'standard',user:{username:%s,password:%s,email:%s,full_name:'DSH Cloud',accept_terms:true}})});const txt=await r.text();if(r.ok){const t=await fetch('/api/auth/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({username:%s,password:%s})});return JSON.stringify({status:r.status,body:txt.slice(0,600),token_status:t.status,token_body:(await t.text()).slice(0,900)})}return JSON.stringify({status:r.status,body:txt.slice(0,600)});})()''' % (json.dumps(tok),json.dumps(UNAME),json.dumps(UPASS),json.dumps(UEMAIL),json.dumps(UNAME),json.dumps(UPASS))
+              print('REGISTER_RESULT',ev(expr),flush=True)
+          print('WAIT_PAGE',flush=True)
+          for i in range(30):
+              try:
+                  if json.loads(fill() or '{}').get('ok',0)>=5: break
+              except Exception: pass
+              time.sleep(2)
+          print('FILL_OK',fill(),flush=True)
+          for rd in range(30):
+              try:
+                  st=json.loads(state())
+                  if st['tok']:
+                      print('TOKEN_OK',rd,len(st['tok']),flush=True); register(st['tok']); raise SystemExit(0)
+                  r=st.get('wr')
+                  if not r: print('NO_WIDGET',st,flush=True); time.sleep(3); continue
+                  if r['y']<110 or r['y']>620:
+                      inp('Input.dispatchMouseEvent',{'type':'mouseWheel','x':400,'y':400,'deltaX':0,'deltaY':int(r['y']-250)})
+                      time.sleep(0.8)
+                      st=json.loads(state()); r=st['wr']
+                  x=r['x']+27+random.uniform(-3,3); y=r['y']+35+random.uniform(-3,3)
+                  print('ROUND',rd,'CLICK',round(x),round(y),'shIfr',st['shIfr'],'shadow',st['shadow'],'txt',st['txt'],flush=True)
+                  human_click(x,y)
+                  for i in range(14):
+                      time.sleep(2)
+                      s2=json.loads(state())
+                      if s2['tok']:
+                          print('TOKEN_OK',rd,len(s2['tok']),flush=True)
+                          register(s2['tok']); raise SystemExit(0)
+                      if 'failed' in str(s2.get('txt','')).lower() and i>3: break
+                  try: ev('window.turnstile && window.turnstile.reset && window.turnstile.reset()')
+                  except Exception: pass
+                  if rd%6==5:
+                      ev('location.reload()'); time.sleep(9); print('REFILL',fill(),flush=True)
+              except SystemExit: raise
+              except Exception as e: print('ERR',str(e)[:200],flush=True)
+          print('NO_TOKEN',flush=True); raise SystemExit(2)
+          PY
+          python3 /tmp/v2.py
