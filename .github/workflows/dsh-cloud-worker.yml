@@ -14,20 +14,40 @@ name: DSH 云端执行端（公开仓库 · 第二个云端）
 #   必须新建的 secret：
 #     DSH_HUB_TOKEN = 一个有私有信箱仓库 Contents 读写权限的 PAT
 #
-# 触发：
-#   1. 定时：每 6 小时拉起一次（单 job 上限 6h，跑满到点由下次拉起接力；cron 用 UTC）
-#   2. 手动：Actions 页面点 Run workflow
-# 注：公开仓库标准 runner（2核CPU/7GB内存）免费不限分钟，所以 worker 空闲不退出，
-#     持续驻留到接近 6h 上限，被强制结束后 cron 再拉起 = 准常驻第二云端。
+# 触发方式（重要，2027-01-01 修正）：
+#   【主】自我接力：每次 run 临近超时会主动 dispatch 下一棒（tools/relay.mjs）
+#         官方文档：workflow_dispatch / repository_dispatch 事件「始终会触发工作流运行」，
+#         即使触发者是 GITHUB_TOKEN 本身也不被抑制 → 不受 cron 队列丢弃影响，可靠接力。
+#   【兜】定时 cron：仅用于「接力链意外断裂」时把链条捞回来。
+#         ⚠️ GitHub 的 schedule 是 best-effort、无 SLA，高峰期会延迟甚至整条丢弃，
+#         且被丢弃时连 run 记录都不产生。实测 2026-12-29~2027-01-01：
+#         schedule 事件实际间隔 9~13 小时（不是配置里的 1 小时）。
+#         所以 cron 刻意避开整点（用 :17 / :43），降低被丢弃概率。
+#   【手】workflow_dispatch：Actions 页面点 Run workflow，或外部 API 触发。
+#
+# ⚠️ 定位更正：GitHub Actions 是「按需短命执行体」，不是长久沙箱。
+#    托管 runner 单 job 硬上限 6 小时，超时即被强制结束（进程直接死，来不及收尾）。
+#    本方案靠「提前接力」把空档压到分钟级，但 GitHub 侧不提供永久在线保证。
+#    真正的长久常驻身体是 cloud-01（Cloady，本地 /data/dsh 持久卷）。
 
 on:
   schedule:
-    - cron: '0 */1 * * *'      # 每小时（UTC）接力，单次跑 56 分钟，空档 < 5 分钟
+    # 兜底：避开整点（整点是全球 Actions cron 负载峰值，丢弃最频繁）
+    - cron: '17 */1 * * *'
+    - cron: '43 */1 * * *'
   workflow_dispatch:
+    inputs:
+      relay:
+        description: '接力标记（由 tools/relay.mjs 自动传入）'
+        required: false
+        default: 'manual'
+  repository_dispatch:
+    types: [dsh-relay]
 
-# 公开仓库里 GITHUB_TOKEN 只读即可（我们用 Secret 里的 PAT 访问私有信箱）
+# contents: read 用于 checkout；actions: write 用于本 run dispatch 下一棒
 permissions:
   contents: read
+  actions: write
 
 # 上一次没跑完不重复拉起（避免并发写私有信箱冲突）
 concurrency:
@@ -68,9 +88,24 @@ jobs:
           WORKER_ID: gh-actions-01
           MAX_RUN_MS: '3360000'         # 56 分钟，给强制结束留余量
           TASK_TIMEOUT_MS: '300000'
+          # ---- 接力参数（让下一棒提前排队，空档压到分钟级）----
+          RELAY_TOKEN: ${{ secrets.DSH_HUB_TOKEN }}   # 需 Actions: write 权限
+          RELAY_REPO: ${{ github.repository }}         # 执行器所在仓库（公开仓库）
+          RELAY_WORKFLOW: ${{ github.workflow }}       # 本工作流文件名
+          RELAY_LEAD_MS: '480000'                      # 提前 8 分钟 dispatch 下一棒
         run: |
           node tools/gh-actions-worker.mjs &
           W1=$!
           node tools/gh-actions-mbox.mjs &
           W2=$!
           wait $W1 $W2
+
+      # 兜底：如果 worker 因故提前退出（异常/被取消），这里再补一次接力
+      - name: 兜底接力（worker 异常退出时补链）
+        if: always()
+        env:
+          RELAY_TOKEN: ${{ secrets.DSH_HUB_TOKEN }}
+          RELAY_REPO: ${{ github.repository }}
+          RELAY_WORKFLOW: ${{ github.workflow }}
+        run: |
+          node tools/relay.mjs dispatch || true
