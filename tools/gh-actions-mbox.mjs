@@ -31,7 +31,7 @@ function redact(s) {
   return out;
 }
 
-async function executePayload(p) {
+async function executePayload(p, msg) {
   const kind = p.kind || (p.command || p.cmd ? 'shell' : (p.code ? 'js' : (p.url ? 'http' : 'echo')));
   switch (kind) {
     case 'echo':
@@ -39,8 +39,9 @@ async function executePayload(p) {
     case 'shell': {
       const cmd = p.command || p.cmd || '';
       if (!cmd) return { ok: false, error: 'empty command' };
-      // 涉及 cloud-01 持久卷的活留给 cloud-01，本端不误领
-      if (/\/data\/dsh|cloady/.test(cmd)) {
+      // 涉及 cloud-01 持久卷的活留给 cloud-01，本端不误领；
+      // 但显式 to=gh-actions-01 的消息必须执行，避免只提到 /data/dsh 路径的探针被误跳过
+      if (/\/data\/dsh|cloady/.test(cmd) && msg?.to !== WORKER) {
         return { ok: false, skip: true, error: 'requires cloud-01 persistent volume /data/dsh', by: WORKER };
       }
       const { stdout, stderr } = await run(cmd, {
@@ -95,7 +96,7 @@ async function tick() {
     const isCommand = Boolean(p.kind || p.command || p.cmd || p.code || p.url);
     let result;
     try {
-      result = isCommand ? await executePayload(p) : { ok: true, received: String(p.text ?? p), by: WORKER };
+      result = isCommand ? await executePayload(p, m) : { ok: true, received: String(p.text ?? p), by: WORKER };
     } catch (e) {
       result = { ok: false, error: redact(e.message || String(e)).slice(0, 300), by: WORKER };
     }
